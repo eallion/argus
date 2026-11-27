@@ -1417,10 +1417,342 @@ async function togglePinApex(apex, targets = []) {
   localStorage.setItem(PINNED_APEX_KEY, JSON.stringify([...new Set(pinnedList)]));
 }
 
+// 解析后端存储的 X.509 证书元数据 JSON
+function parseCertInfo(dom, node) {
+  if (node && node.cert_info && typeof node.cert_info === 'object') {
+    return node.cert_info;
+  }
+  if (!dom || !dom.ssl_cert_info) return null;
+  try {
+    const parsed = JSON.parse(dom.ssl_cert_info);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// 识别证书形态（单域名 / 泛域名 / 多域名合并 SAN / 泛域名+合并）
+function classifyCertificate(certInfo, sharedDomainCount) {
+  const rawNames = Array.isArray(certInfo?.dns_names) ? certInfo.dns_names : [];
+  const dnsNames = rawNames.filter(Boolean).map(n => String(n).trim().toLowerCase());
+  const hasWildcard = dnsNames.some(n => n.startsWith('*.'));
+  const apexSet = new Set();
+  dnsNames.forEach(san => {
+    const bare = san.replace(/^\*\./, '');
+    const apex = getApexDomain(bare) || bare;
+    if (apex) apexSet.add(apex);
+  });
+
+  if (hasWildcard && apexSet.size > 1) {
+    return { kind: 'wildcard-merged', label: '泛域名 + 多域名合并证书', shortLabel: '泛域名 · 合并', dnsNames };
+  }
+  if (hasWildcard) {
+    return { kind: 'wildcard', label: '泛域名证书', shortLabel: '泛域名', dnsNames };
+  }
+  const isApexPlusWWW = dnsNames.length === 2 && dnsNames.some(n => dnsNames.includes(`www.${n}`));
+  if (apexSet.size > 1 || (dnsNames.length > 1 && !isApexPlusWWW)) {
+    return { kind: 'san-merged', label: '多域名合并证书 (SAN)', shortLabel: '合并证书', dnsNames };
+  }
+  if (sharedDomainCount > 1) {
+    return { kind: 'shared', label: '多域名共用证书', shortLabel: '共用证书', dnsNames };
+  }
+  return { kind: 'single', label: '单域名证书', shortLabel: '单域名', dnsNames };
+}
+
+// 统一索引相同证书指纹对应的全部监控域名（含多主机节点）
+function buildCertificateIndex(domains) {
+  const byFingerprint = new Map();
+  const monitoredHosts = new Set();
+
+  const ensureBucket = (fp, meta) => {
+    if (!byFingerprint.has(fp)) {
+      byFingerprint.set(fp, {
+        fingerprint: fp,
+        certInfo: meta.certInfo || null,
+        issuer: meta.issuer || '',
+        expiresAt: meta.expiresAt || null,
+        daysLeft: typeof meta.daysLeft === 'number' ? meta.daysLeft : 0,
+        status: meta.status || '',
+        domainMap: new Map(),
+        uniqueDomains: [],
+      });
+    }
+    const bucket = byFingerprint.get(fp);
+    if (!bucket.certInfo && meta.certInfo) bucket.certInfo = meta.certInfo;
+    if (!bucket.issuer && meta.issuer) bucket.issuer = meta.issuer;
+    if (!bucket.expiresAt && meta.expiresAt) bucket.expiresAt = meta.expiresAt;
+    return bucket;
+  };
+
+  const addDomainUsage = (bucket, dom, nodeLabel) => {
+    if (!bucket.domainMap.has(dom.id)) {
+      const record = {
+        domainId: dom.id,
+        host: dom.host,
+        port: dom.port || '443',
+        status: dom.ssl_status,
+        daysLeft: dom.ssl_days_left,
+        expiresAt: dom.ssl_expires_at,
+        nodes: [],
+      };
+      bucket.domainMap.set(dom.id, record);
+      bucket.uniqueDomains.push(record);
+    }
+    if (nodeLabel) {
+      const existing = bucket.domainMap.get(dom.id);
+      if (!existing.nodes.includes(nodeLabel)) {
+        existing.nodes.push(nodeLabel);
+      }
+    }
+  };
+
+  (domains || []).forEach(dom => {
+    if (dom.host) monitoredHosts.add(dom.host.toLowerCase());
+    if (dom.check_ssl === false) return;
+
+    const topCertInfo = parseCertInfo(dom);
+    let recordedMultiNode = false;
+
+    if (dom.multi_host && dom.ssl_details) {
+      try {
+        const nodes = JSON.parse(dom.ssl_details);
+        if (Array.isArray(nodes)) {
+          nodes.forEach(n => {
+            const nodeCert = parseCertInfo(null, n);
+            const nodeFP = n.fingerprint || nodeCert?.fingerprint || '';
+            if (!nodeFP) return;
+            recordedMultiNode = true;
+            const bucket = ensureBucket(nodeFP, {
+              certInfo: nodeCert || topCertInfo,
+              issuer: n.issuer || dom.ssl_issuer,
+              expiresAt: n.expires_at || dom.ssl_expires_at,
+              daysLeft: n.days_left,
+              status: n.status,
+            });
+            const nodeTitle = n.alias ? `${n.node} (${n.alias})` : (n.node || '节点');
+            addDomainUsage(bucket, dom, nodeTitle);
+          });
+        }
+      } catch (e) {}
+    }
+
+    const domFP = dom.ssl_cert_fingerprint || topCertInfo?.fingerprint || '';
+    if (domFP && !recordedMultiNode) {
+      const bucket = ensureBucket(domFP, {
+        certInfo: topCertInfo,
+        issuer: dom.ssl_issuer,
+        expiresAt: dom.ssl_expires_at,
+        daysLeft: dom.ssl_days_left,
+        status: dom.ssl_status,
+      });
+      addDomainUsage(bucket, dom, '');
+    }
+  });
+
+  byFingerprint.forEach(bucket => {
+    bucket.classification = classifyCertificate(bucket.certInfo, bucket.uniqueDomains.length);
+  });
+
+  return { byFingerprint, monitoredHosts };
+}
+
+function getCertStatusDisplay(status, daysLeft) {
+  if (status === 'expired' || daysLeft < 0) return { cls: 'badge-critical', text: '已过期' };
+  if (status === 'error') return { cls: 'badge-critical', text: '检测失败' };
+  if (status === 'pending' || !status) return { cls: 'badge-pending', text: '等待巡检' };
+  if (daysLeft <= 3) return { cls: 'badge-critical', text: `极危 · ${daysLeft} 天` };
+  if (daysLeft <= 7) return { cls: 'badge-warning', text: `警告 · ${daysLeft} 天` };
+  if (daysLeft <= 15) return { cls: 'badge-notice', text: `注意 · ${daysLeft} 天` };
+  if (daysLeft <= 30) return { cls: 'badge-info', text: `关注 · ${daysLeft} 天` };
+  return { cls: 'badge-healthy', text: `正常 · ${daysLeft} 天` };
+}
+
+function renderSSLStatusBadge(dom, tipIcon) {
+  const sslErr = dom.ssl_error ? escapeHtml(dom.ssl_error) : '';
+  const sslErrTip = sslErr ? `失败原因: ${sslErr}` : '';
+
+  if (dom.check_ssl === false) {
+    return `<span class="status-badge badge-skipped cursor-help" data-tooltip="未开启 SSL 证书监控">不监控${tipIcon}</span>`;
+  }
+  if (dom.ssl_status === 'expired' || dom.ssl_days_left < 0) {
+    return `<span class="status-badge badge-critical${sslErr ? ' cursor-help' : ''}"${sslErrTip ? ` data-tooltip="${sslErrTip}"` : ''}>证书已过期${sslErr ? tipIcon : ''}</span>`;
+  }
+  if (dom.ssl_days_left <= 3) {
+    return `<span class="status-badge badge-critical${sslErr ? ' cursor-help' : ''}"${sslErrTip ? ` data-tooltip="${sslErrTip}"` : ''}>极危 · 仅剩 ${dom.ssl_days_left} 天${sslErr ? tipIcon : ''}</span>`;
+  }
+  if (dom.ssl_days_left <= 7) {
+    return `<span class="status-badge badge-warning${sslErr ? ' cursor-help' : ''}"${sslErrTip ? ` data-tooltip="${sslErrTip}"` : ''}>橙色警告 · 剩余 ${dom.ssl_days_left} 天${sslErr ? tipIcon : ''}</span>`;
+  }
+  if (dom.ssl_days_left <= 15) {
+    return `<span class="status-badge badge-notice${sslErr ? ' cursor-help' : ''}"${sslErrTip ? ` data-tooltip="${sslErrTip}"` : ''}>注意 · 剩余 ${dom.ssl_days_left} 天${sslErr ? tipIcon : ''}</span>`;
+  }
+  if (dom.ssl_days_left <= 30) {
+    return `<span class="status-badge badge-info${sslErr ? ' cursor-help' : ''}"${sslErrTip ? ` data-tooltip="${sslErrTip}"` : ''}>关注 · 剩余 ${dom.ssl_days_left} 天${sslErr ? tipIcon : ''}</span>`;
+  }
+  if (dom.ssl_status === 'error') {
+    return `<span class="status-badge badge-critical cursor-help" data-tooltip="${sslErrTip || '证书检测失败'}">检测失败${tipIcon}</span>`;
+  }
+  if (dom.ssl_status === 'healthy') {
+    return `<span class="status-badge badge-healthy">正常 · 剩余 ${dom.ssl_days_left} 天</span>`;
+  }
+  return `<span class="status-badge badge-pending">等待巡检</span>`;
+}
+
+function renderSharedCertBadge(fp, domId, bucket, currentDomainId) {
+  if (!bucket || !bucket.uniqueDomains || bucket.uniqueDomains.length <= 1) return '';
+  const peers = bucket.uniqueDomains.filter(u => u.domainId !== currentDomainId).map(u => u.host);
+  const peerPreview = peers.length > 3 ? `${peers.slice(0, 3).join('、')} 等 ${peers.length} 个域名` : peers.join('、');
+  const cls = bucket.classification || { kind: 'shared', shortLabel: '共用证书', label: '共用证书' };
+  const labelText = cls.kind === 'shared'
+    ? `共用证书 · ${bucket.uniqueDomains.length}`
+    : `${cls.shortLabel} · 共用 ${bucket.uniqueDomains.length}`;
+  const tooltip = `当前证书同时用于 ${peerPreview}（${cls.label}），点击查看证书及全部关联域名`;
+  return `
+    <button type="button" class="badge-shared-cert js-open-cert" data-fp="${escapeHtml(fp)}" data-domain-id="${domId}" data-tooltip="${escapeHtml(tooltip)}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+      </svg>
+      <span>${escapeHtml(labelText)}</span>
+    </button>
+  `;
+}
+
+function renderCertCellHtml(dom, sslBadge, certIndex) {
+  const topCertInfo = parseCertInfo(dom);
+  let fp = dom.ssl_cert_fingerprint || topCertInfo?.fingerprint || '';
+  let bucket = fp && certIndex ? certIndex.byFingerprint.get(fp) : null;
+
+  // 若多主机目标各节点证书不同，汇总栏也优先关联可点击证书或首个共用证书节点
+  if (!bucket && dom.multi_host && dom.ssl_details && certIndex) {
+    try {
+      const nodes = JSON.parse(dom.ssl_details);
+      if (Array.isArray(nodes)) {
+        for (const n of nodes) {
+          const nFP = n.fingerprint || n.cert_info?.fingerprint || '';
+          const nBucket = nFP ? certIndex.byFingerprint.get(nFP) : null;
+          if (nBucket && nBucket.uniqueDomains.length > 1) {
+            fp = nFP;
+            bucket = nBucket;
+            break;
+          }
+          if (!fp && nFP) {
+            fp = nFP;
+            bucket = nBucket;
+          }
+        }
+      }
+    } catch (e) {}
+  }
+
+  let issuerBtnHtml = '';
+  let sharedBtnHtml = '';
+
+  if (dom.check_ssl !== false && (dom.ssl_issuer || fp)) {
+    const issuerText = dom.ssl_issuer || '查看证书';
+    const expPart = dom.ssl_expires_at ? ` · 到期: ${formatDate(dom.ssl_expires_at)}` : '';
+    const tip = `点击查看证书详情与关联域名 · 颁发者: ${issuerText}${expPart}`;
+    issuerBtnHtml = `
+      <button type="button" class="cert-issuer-btn js-open-cert" data-fp="${escapeHtml(fp)}" data-domain-id="${dom.id}" data-tooltip="${escapeHtml(tip)}">
+        <span class="cert-issuer-btn-text">${escapeHtml(issuerText)}</span>
+      </button>
+    `;
+    sharedBtnHtml = renderSharedCertBadge(fp, dom.id, bucket, dom.id);
+  }
+
+  return `
+    <div class="ssl-cert-cell">
+      ${sslBadge}
+      ${issuerBtnHtml}
+      ${sharedBtnHtml}
+    </div>
+  `;
+}
+
+function renderMultiHostDetailsHtml(dom, certIndex, tipIcon) {
+  if (dom.check_ssl === false || !dom.multi_host || !dom.ssl_details) return '';
+  try {
+    const nodes = JSON.parse(dom.ssl_details);
+    if (!nodes || nodes.length === 0) return '';
+    return `
+      <details class="multihost-collapsible">
+        <summary class="multihost-summary text-purple">分区节点明细 (${nodes.length} 个节点) ▾</summary>
+        <div class="multihost-details-box">
+          <table class="multihost-table">
+            <thead>
+              <tr>
+                <th>节点地址 / 备注</th>
+                <th>状态</th>
+                <th>到期时间</th>
+                <th>颁发者</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${nodes.map(n => {
+                let nBadge = '';
+                const nErr = n.error ? escapeHtml(n.error) : '';
+                const nErrTip = nErr ? `失败原因: ${nErr}` : '';
+
+                if (n.status === 'expired' || n.days_left < 0) nBadge = `<span class="status-badge badge-critical${nErr ? ' cursor-help' : ''}"${nErrTip ? ` data-tooltip="${nErrTip}"` : ''}>已过期${nErr ? tipIcon : ''}</span>`;
+                else if (n.days_left <= 3) nBadge = `<span class="status-badge badge-critical${nErr ? ' cursor-help' : ''}"${nErrTip ? ` data-tooltip="${nErrTip}"` : ''}>${n.days_left} 天${nErr ? tipIcon : ''}</span>`;
+                else if (n.days_left <= 7) nBadge = `<span class="status-badge badge-warning${nErr ? ' cursor-help' : ''}"${nErrTip ? ` data-tooltip="${nErrTip}"` : ''}>${n.days_left} 天${nErr ? tipIcon : ''}</span>`;
+                else if (n.days_left <= 15) nBadge = `<span class="status-badge badge-notice${nErr ? ' cursor-help' : ''}"${nErrTip ? ` data-tooltip="${nErrTip}"` : ''}>${n.days_left} 天${nErr ? tipIcon : ''}</span>`;
+                else if (n.days_left <= 30) nBadge = `<span class="status-badge badge-info${nErr ? ' cursor-help' : ''}"${nErrTip ? ` data-tooltip="${nErrTip}"` : ''}>${n.days_left} 天${nErr ? tipIcon : ''}</span>`;
+                else if (n.status === 'error') nBadge = `<span class="status-badge badge-critical cursor-help" data-tooltip="${nErrTip || '检测失败'}">失败${tipIcon}</span>`;
+                else nBadge = `<span class="status-badge badge-healthy">${n.days_left} 天</span>`;
+
+                const nTypeBadge = n.type ? `<span class="node-type-tag tag-${escapeHtml(n.type)}">${escapeHtml(n.type)}</span> ` : '';
+                const nTitle = n.alias ? `${nTypeBadge}<strong>${escapeHtml(n.node)}</strong> <span class="text-muted">(${escapeHtml(n.alias)})</span>` : `${nTypeBadge}<strong>${escapeHtml(n.node)}</strong>`;
+                const nExp = n.expires_at ? formatDate(n.expires_at) : '-';
+                const nFP = n.fingerprint || n.cert_info?.fingerprint || '';
+                const nBucket = nFP && certIndex ? certIndex.byFingerprint.get(nFP) : null;
+                const nIssuerHtml = (n.issuer || nFP)
+                  ? `<div class="ssl-cert-cell"><button type="button" class="cert-issuer-btn js-open-cert" data-fp="${escapeHtml(nFP)}" data-domain-id="${dom.id}" data-node="${escapeHtml(n.node || '')}" data-tooltip="点击查看节点证书详情"><span class="cert-issuer-btn-text">${escapeHtml(n.issuer || '查看证书')}</span></button>${renderSharedCertBadge(nFP, dom.id, nBucket, dom.id)}</div>`
+                  : `<span class="text-muted">-</span>`;
+                return `
+                  <tr>
+                    <td>${nTitle}</td>
+                    <td>${nBadge}</td>
+                    <td>${nExp}</td>
+                    <td>${nIssuerHtml}</td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    `;
+  } catch (e) {
+    return '';
+  }
+}
+
+function renderPinButton(dom) {
+  if (dom.is_pinned) {
+    return `
+      <button type="button" class="btn-pin-toggle active" data-id="${dom.id}" data-action="toggle-pin" title="已置顶（点击取消置顶）">
+        <svg class="pin-icon" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M16 12V4h1V2H7v2h1v8l-2 2v2h5.2v6l1 1 1-1v-6H18v-2l-2-2z"/>
+        </svg>
+      </button>
+    `;
+  }
+  return `
+    <button type="button" class="btn-pin-toggle" data-id="${dom.id}" data-action="toggle-pin" title="点击置顶此监控目标">
+      <svg class="pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M16 12V4h1V2H7v2h1v8l-2 2v2h5.2v6l1 1 1-1v-6H18v-2l-2-2z"/>
+      </svg>
+    </button>
+  `;
+}
+
 // 主域名分组数据构建函数
 function buildDomainGroups(domains) {
   const groupsMap = new Map();
   const pinnedApexList = getPinnedApexDomains();
+  const certIndex = buildCertificateIndex(domains);
+  state.certIndex = certIndex;
 
   domains.forEach(d => {
     const apex = (getApexDomain(d.host) || d.host).toLowerCase();
@@ -1462,6 +1794,10 @@ function buildDomainGroups(domains) {
     let minSslDaysLeft = Infinity;
     const maxDays = getMaxAlertThreshold();
 
+    let sharedCertTargets = 0;
+    let firstSharedFP = '';
+    let firstSharedDomainId = 0;
+
     group.targets.forEach(t => {
       if (t.check_ssl !== false) {
         if (isTargetSSLWarning(t)) {
@@ -1472,6 +1808,33 @@ function buildDomainGroups(domains) {
         if (typeof t.ssl_days_left === 'number' && t.ssl_days_left >= 0 && t.ssl_days_left < minSslDaysLeft) {
           minSslDaysLeft = t.ssl_days_left;
         }
+        let sharedFP = '';
+        const directFP = t.ssl_cert_fingerprint || parseCertInfo(t)?.fingerprint || '';
+        const directBucket = directFP ? certIndex.byFingerprint.get(directFP) : null;
+        if (directBucket && directBucket.uniqueDomains.length > 1) {
+          sharedFP = directFP;
+        } else if (t.multi_host && t.ssl_details) {
+          try {
+            const nodes = JSON.parse(t.ssl_details);
+            if (Array.isArray(nodes)) {
+              for (const n of nodes) {
+                const nFP = n.fingerprint || n.cert_info?.fingerprint || '';
+                const nBucket = nFP ? certIndex.byFingerprint.get(nFP) : null;
+                if (nBucket && nBucket.uniqueDomains.length > 1) {
+                  sharedFP = nFP;
+                  break;
+                }
+              }
+            }
+          } catch (e) {}
+        }
+        if (sharedFP) {
+          sharedCertTargets++;
+          if (!firstSharedFP) {
+            firstSharedFP = sharedFP;
+            firstSharedDomainId = t.id;
+          }
+        }
       }
     });
 
@@ -1480,6 +1843,9 @@ function buildDomainGroups(domains) {
     group.hasWarning = sslWarning > 0;
     group.hasHealthy = sslHealthy > 0;
     group.minSslDaysLeft = minSslDaysLeft === Infinity ? null : minSslDaysLeft;
+    group.sharedCertTargets = sharedCertTargets;
+    group.firstSharedFP = firstSharedFP;
+    group.firstSharedDomainId = firstSharedDomainId;
 
     groupList.push(group);
   });
@@ -1878,6 +2244,17 @@ function renderGroupTable(groups) {
     if (g.sslHealthy === 0 && g.sslWarning === 0) {
       stats.push(`<span class="status-badge badge-pending">等待巡检</span>`);
     }
+    if (g.sharedCertTargets > 0 && g.firstSharedFP) {
+      stats.push(`
+        <button type="button" class="badge-shared-cert js-open-cert" data-fp="${escapeHtml(g.firstSharedFP)}" data-domain-id="${g.firstSharedDomainId}" data-tooltip="该组下有 ${g.sharedCertTargets} 个目标与其他域名共用 SSL 证书，点击查看详情">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+          </svg>
+          <span>共用证书 (${g.sharedCertTargets})</span>
+        </button>
+      `);
+    }
     const sslSummaryHtml = `<div class="group-ssl-summary">${stats.join(' ')}</div>`;
 
     // 3. 最近巡检时间
@@ -1977,112 +2354,20 @@ function renderSubdomainTable(domains) {
   }
 
   const tipIcon = `<svg class="badge-tip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>`;
+  const certIndex = buildCertificateIndex(state.domains);
+  state.certIndex = certIndex;
 
   elements.domainsTableBody.innerHTML = domains.map(dom => {
-    // SSL 证书徽章
-    let sslBadge = '';
-    const sslErr = dom.ssl_error ? escapeHtml(dom.ssl_error) : '';
-    const sslErrTip = sslErr ? `失败原因: ${sslErr}` : '';
-
-    if (dom.check_ssl === false) {
-      sslBadge = `<span class="status-badge badge-skipped cursor-help" data-tooltip="未开启 SSL 证书监控">不监控${tipIcon}</span>`;
-    } else if (dom.ssl_status === 'expired' || dom.ssl_days_left < 0) {
-      sslBadge = `<span class="status-badge badge-critical${sslErr ? ' cursor-help' : ''}"${sslErrTip ? ` data-tooltip="${sslErrTip}"` : ''}>证书已过期${sslErr ? tipIcon : ''}</span>`;
-    } else if (dom.ssl_days_left <= 3) {
-      sslBadge = `<span class="status-badge badge-critical${sslErr ? ' cursor-help' : ''}"${sslErrTip ? ` data-tooltip="${sslErrTip}"` : ''}>极危 · 仅剩 ${dom.ssl_days_left} 天${sslErr ? tipIcon : ''}</span>`;
-    } else if (dom.ssl_days_left <= 7) {
-      sslBadge = `<span class="status-badge badge-warning${sslErr ? ' cursor-help' : ''}"${sslErrTip ? ` data-tooltip="${sslErrTip}"` : ''}>橙色警告 · 剩余 ${dom.ssl_days_left} 天${sslErr ? tipIcon : ''}</span>`;
-    } else if (dom.ssl_days_left <= 15) {
-      sslBadge = `<span class="status-badge badge-notice${sslErr ? ' cursor-help' : ''}"${sslErrTip ? ` data-tooltip="${sslErrTip}"` : ''}>注意 · 剩余 ${dom.ssl_days_left} 天${sslErr ? tipIcon : ''}</span>`;
-    } else if (dom.ssl_days_left <= 30) {
-      sslBadge = `<span class="status-badge badge-info${sslErr ? ' cursor-help' : ''}"${sslErrTip ? ` data-tooltip="${sslErrTip}"` : ''}>关注 · 剩余 ${dom.ssl_days_left} 天${sslErr ? tipIcon : ''}</span>`;
-    } else if (dom.ssl_status === 'error') {
-      sslBadge = `<span class="status-badge badge-critical cursor-help" data-tooltip="${sslErrTip || '证书检测失败'}">检测失败${tipIcon}</span>`;
-    } else if (dom.ssl_status === 'healthy') {
-      sslBadge = `<span class="status-badge badge-healthy">正常 · 剩余 ${dom.ssl_days_left} 天</span>`;
-    } else {
-      sslBadge = `<span class="status-badge badge-pending">等待巡检</span>`;
-    }
-
-    // 多主机节点明细
-    let multiHostDetailsHtml = '';
-    if (dom.check_ssl !== false && dom.multi_host && dom.ssl_details) {
-      try {
-        const nodes = JSON.parse(dom.ssl_details);
-        if (nodes && nodes.length > 0) {
-          multiHostDetailsHtml = `
-            <details class="multihost-collapsible">
-              <summary class="multihost-summary text-purple">分区节点明细 (${nodes.length} 个节点) ▾</summary>
-              <div class="multihost-details-box">
-                <table class="multihost-table">
-                  <thead>
-                    <tr>
-                      <th>节点地址 / 备注</th>
-                      <th>状态</th>
-                      <th>到期时间</th>
-                      <th>颁发者</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${nodes.map(n => {
-                      let nBadge = '';
-                      const nErr = n.error ? escapeHtml(n.error) : '';
-                      const nErrTip = nErr ? `失败原因: ${nErr}` : '';
-
-                      if (n.status === 'expired' || n.days_left < 0) nBadge = `<span class="status-badge badge-critical${nErr ? ' cursor-help' : ''}"${nErrTip ? ` data-tooltip="${nErrTip}"` : ''}>已过期${nErr ? tipIcon : ''}</span>`;
-                      else if (n.days_left <= 3) nBadge = `<span class="status-badge badge-critical${nErr ? ' cursor-help' : ''}"${nErrTip ? ` data-tooltip="${nErrTip}"` : ''}>${n.days_left} 天${nErr ? tipIcon : ''}</span>`;
-                      else if (n.days_left <= 7) nBadge = `<span class="status-badge badge-warning${nErr ? ' cursor-help' : ''}"${nErrTip ? ` data-tooltip="${nErrTip}"` : ''}>${n.days_left} 天${nErr ? tipIcon : ''}</span>`;
-                      else if (n.days_left <= 15) nBadge = `<span class="status-badge badge-notice${nErr ? ' cursor-help' : ''}"${nErrTip ? ` data-tooltip="${nErrTip}"` : ''}>${n.days_left} 天${nErr ? tipIcon : ''}</span>`;
-                      else if (n.days_left <= 30) nBadge = `<span class="status-badge badge-info${nErr ? ' cursor-help' : ''}"${nErrTip ? ` data-tooltip="${nErrTip}"` : ''}>${n.days_left} 天${nErr ? tipIcon : ''}</span>`;
-                      else if (n.status === 'error') nBadge = `<span class="status-badge badge-critical cursor-help" data-tooltip="${nErrTip || '检测失败'}">失败${tipIcon}</span>`;
-                      else nBadge = `<span class="status-badge badge-healthy">${n.days_left} 天</span>`;
-
-                      const nTypeBadge = n.type ? `<span class="node-type-tag tag-${escapeHtml(n.type)}">${escapeHtml(n.type)}</span> ` : '';
-                      const nTitle = n.alias ? `${nTypeBadge}<strong>${escapeHtml(n.node)}</strong> <span class="text-muted">(${escapeHtml(n.alias)})</span>` : `${nTypeBadge}<strong>${escapeHtml(n.node)}</strong>`;
-                      const nExp = n.expires_at ? formatDate(n.expires_at) : '-';
-                      return `
-                        <tr>
-                          <td>${nTitle}</td>
-                          <td>${nBadge}</td>
-                          <td>${nExp}</td>
-                          <td class="text-muted">${escapeHtml(n.issuer || '-')}</td>
-                        </tr>
-                      `;
-                    }).join('')}
-                  </tbody>
-                </table>
-              </div>
-            </details>
-          `;
-        }
-      } catch (e) {}
-    }
+    const sslBadge = renderSSLStatusBadge(dom, tipIcon);
+    const sslCellHtml = renderCertCellHtml(dom, sslBadge, certIndex);
+    const multiHostDetailsHtml = renderMultiHostDetailsHtml(dom, certIndex, tipIcon);
+    const pinBtn = renderPinButton(dom);
 
     const lastChecked = dom.last_checked_at ? formatTimeAgo(dom.last_checked_at) : '尚未检测';
     const lastCheckedFull = dom.last_checked_at ? `最后检测: ${new Date(dom.last_checked_at).toLocaleString('zh-CN', { hour12: false })}` : '尚未检测';
     const targetUrl = `https://${dom.host}${dom.port && dom.port !== '443' ? ':' + dom.port : ''}`;
     const multiHostBadge = (dom.check_ssl !== false && dom.multi_host) ? `<span class="status-badge badge-purple" data-tooltip="多主机模式（已配置指定探测节点）">多主机</span>` : '';
     const cronTag = dom.cron_spec ? `<span class="badge badge-purple" style="font-size: 0.6875rem; padding: 1px 6px;" title="独立巡检计划: ${escapeHtml(dom.cron_spec)}">计划: ${escapeHtml(dom.cron_spec)}</span>` : '';
-
-    let pinBtn = '';
-    if (dom.is_pinned) {
-      pinBtn = `
-        <button type="button" class="btn-pin-toggle active" data-id="${dom.id}" data-action="toggle-pin" title="已置顶（点击取消置顶）">
-          <svg class="pin-icon" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M16 12V4h1V2H7v2h1v8l-2 2v2h5.2v6l1 1 1-1v-6H18v-2l-2-2z"/>
-          </svg>
-        </button>
-      `;
-    } else {
-      pinBtn = `
-        <button type="button" class="btn-pin-toggle" data-id="${dom.id}" data-action="toggle-pin" title="点击置顶此监控目标">
-          <svg class="pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M16 12V4h1V2H7v2h1v8l-2 2v2h5.2v6l1 1 1-1v-6H18v-2l-2-2z"/>
-          </svg>
-        </button>
-      `;
-    }
-
     const muteBadge = dom.notify_disabled ? `<span class="mute-tag" data-tooltip="已关闭异常告警推送"><svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13.73 21a2 2 0 0 1-3.46 0"/><path d="M18.63 13A17.89 17.89 0 0 1 18 8"/><path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14"/><line x1="1" y1="1" x2="23" y2="23"/></svg>免打扰</span>` : '';
 
     // 注意：二级页面的表格中只有 4 列，不再显示域名到期时间！
@@ -2099,10 +2384,7 @@ function renderSubdomainTable(domains) {
           </div>
         </td>
         <td>
-          <div style="display: flex; align-items: center; gap: 0.5rem; white-space: nowrap !important;">
-            ${sslBadge}
-            ${(dom.check_ssl !== false && dom.ssl_issuer) ? `<span class="cert-issuer-inline" title="证书颁发者: ${escapeHtml(dom.ssl_issuer)} · 到期: ${dom.ssl_expires_at ? formatDate(dom.ssl_expires_at) : ''}">${escapeHtml(dom.ssl_issuer)}</span>` : ''}
-          </div>
+          ${sslCellHtml}
           ${multiHostDetailsHtml}
         </td>
         <td class="time-cell" data-tooltip="${lastCheckedFull}">${lastChecked}</td>
@@ -2152,110 +2434,19 @@ function renderAllTable(domains) {
   }
 
   const tipIcon = `<svg class="badge-tip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>`;
+  const certIndex = buildCertificateIndex(state.domains);
+  state.certIndex = certIndex;
 
   elements.domainsTableBody.innerHTML = domains.map(dom => {
-    // SSL Badge
-    let sslBadge = '';
-    const sslErr = dom.ssl_error ? escapeHtml(dom.ssl_error) : '';
-    const sslErrTip = sslErr ? `失败原因: ${sslErr}` : '';
-
-    if (dom.check_ssl === false) {
-      sslBadge = `<span class="status-badge badge-skipped cursor-help" data-tooltip="未开启 SSL 证书监控">不监控${tipIcon}</span>`;
-    } else if (dom.ssl_status === 'expired' || dom.ssl_days_left < 0) {
-      sslBadge = `<span class="status-badge badge-critical${sslErr ? ' cursor-help' : ''}"${sslErrTip ? ` data-tooltip="${sslErrTip}"` : ''}>证书已过期${sslErr ? tipIcon : ''}</span>`;
-    } else if (dom.ssl_days_left <= 3) {
-      sslBadge = `<span class="status-badge badge-critical${sslErr ? ' cursor-help' : ''}"${sslErrTip ? ` data-tooltip="${sslErrTip}"` : ''}>极危 · 仅剩 ${dom.ssl_days_left} 天${sslErr ? tipIcon : ''}</span>`;
-    } else if (dom.ssl_days_left <= 7) {
-      sslBadge = `<span class="status-badge badge-warning${sslErr ? ' cursor-help' : ''}"${sslErrTip ? ` data-tooltip="${sslErrTip}"` : ''}>橙色警告 · 剩余 ${dom.ssl_days_left} 天${sslErr ? tipIcon : ''}</span>`;
-    } else if (dom.ssl_days_left <= 15) {
-      sslBadge = `<span class="status-badge badge-notice${sslErr ? ' cursor-help' : ''}"${sslErrTip ? ` data-tooltip="${sslErrTip}"` : ''}>注意 · 剩余 ${dom.ssl_days_left} 天${sslErr ? tipIcon : ''}</span>`;
-    } else if (dom.ssl_days_left <= 30) {
-      sslBadge = `<span class="status-badge badge-info${sslErr ? ' cursor-help' : ''}"${sslErrTip ? ` data-tooltip="${sslErrTip}"` : ''}>关注 · 剩余 ${dom.ssl_days_left} 天${sslErr ? tipIcon : ''}</span>`;
-    } else if (dom.ssl_status === 'error') {
-      sslBadge = `<span class="status-badge badge-critical cursor-help" data-tooltip="${sslErrTip || '证书检测失败'}">检测失败${tipIcon}</span>`;
-    } else if (dom.ssl_status === 'healthy') {
-      sslBadge = `<span class="status-badge badge-healthy">正常 · 剩余 ${dom.ssl_days_left} 天</span>`;
-    } else {
-      sslBadge = `<span class="status-badge badge-pending">等待巡检</span>`;
-    }
+    const sslBadge = renderSSLStatusBadge(dom, tipIcon);
+    const sslCellHtml = renderCertCellHtml(dom, sslBadge, certIndex);
+    const multiHostDetailsHtml = renderMultiHostDetailsHtml(dom, certIndex, tipIcon);
+    const pinBtn = renderPinButton(dom);
 
     const lastChecked = dom.last_checked_at ? formatTimeAgo(dom.last_checked_at) : '尚未检测';
     const lastCheckedFull = dom.last_checked_at ? `最后检测: ${new Date(dom.last_checked_at).toLocaleString('zh-CN', { hour12: false })}` : '尚未检测';
     const targetUrl = `https://${dom.host}${dom.port && dom.port !== '443' ? ':' + dom.port : ''}`;
     const multiHostBadge = (dom.check_ssl !== false && dom.multi_host) ? `<span class="status-badge badge-purple" data-tooltip="多主机模式（已配置指定探测节点）">多主机</span>` : '';
-
-    let multiHostDetailsHtml = '';
-    if (dom.check_ssl !== false && dom.multi_host && dom.ssl_details) {
-      try {
-        const nodes = JSON.parse(dom.ssl_details);
-        if (nodes && nodes.length > 0) {
-          multiHostDetailsHtml = `
-            <details class="multihost-collapsible">
-              <summary class="multihost-summary text-purple">分区节点明细 (${nodes.length} 个节点) ▾</summary>
-              <div class="multihost-details-box">
-                <table class="multihost-table">
-                  <thead>
-                    <tr>
-                      <th>节点地址 / 备注</th>
-                      <th>状态</th>
-                      <th>到期时间</th>
-                      <th>颁发者</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${nodes.map(n => {
-                      let nBadge = '';
-                      const nErr = n.error ? escapeHtml(n.error) : '';
-                      const nErrTip = nErr ? `失败原因: ${nErr}` : '';
-
-                      if (n.status === 'expired' || n.days_left < 0) nBadge = `<span class="status-badge badge-critical${nErr ? ' cursor-help' : ''}"${nErrTip ? ` data-tooltip="${nErrTip}"` : ''}>已过期${nErr ? tipIcon : ''}</span>`;
-                      else if (n.days_left <= 3) nBadge = `<span class="status-badge badge-critical${nErr ? ' cursor-help' : ''}"${nErrTip ? ` data-tooltip="${nErrTip}"` : ''}>${n.days_left} 天${nErr ? tipIcon : ''}</span>`;
-                      else if (n.days_left <= 7) nBadge = `<span class="status-badge badge-warning${nErr ? ' cursor-help' : ''}"${nErrTip ? ` data-tooltip="${nErrTip}"` : ''}>${n.days_left} 天${nErr ? tipIcon : ''}</span>`;
-                      else if (n.days_left <= 15) nBadge = `<span class="status-badge badge-notice${nErr ? ' cursor-help' : ''}"${nErrTip ? ` data-tooltip="${nErrTip}"` : ''}>${n.days_left} 天${nErr ? tipIcon : ''}</span>`;
-                      else if (n.days_left <= 30) nBadge = `<span class="status-badge badge-info${nErr ? ' cursor-help' : ''}"${nErrTip ? ` data-tooltip="${nErrTip}"` : ''}>${n.days_left} 天${nErr ? tipIcon : ''}</span>`;
-                      else if (n.status === 'error') nBadge = `<span class="status-badge badge-critical cursor-help" data-tooltip="${nErrTip || '检测失败'}">失败${tipIcon}</span>`;
-                      else nBadge = `<span class="status-badge badge-healthy">${n.days_left} 天</span>`;
-
-                      const nTypeBadge = n.type ? `<span class="node-type-tag tag-${escapeHtml(n.type)}">${escapeHtml(n.type)}</span> ` : '';
-                      const nTitle = n.alias ? `${nTypeBadge}<strong>${escapeHtml(n.node)}</strong> <span class="text-muted">(${escapeHtml(n.alias)})</span>` : `${nTypeBadge}<strong>${escapeHtml(n.node)}</strong>`;
-                      const nExp = n.expires_at ? formatDate(n.expires_at) : '-';
-                      return `
-                        <tr>
-                          <td>${nTitle}</td>
-                          <td>${nBadge}</td>
-                          <td>${nExp}</td>
-                          <td class="text-muted">${escapeHtml(n.issuer || '-')}</td>
-                        </tr>
-                      `;
-                    }).join('')}
-                  </tbody>
-                </table>
-              </div>
-            </details>
-          `;
-        }
-      } catch (e) {}
-    }
-
-    let pinBtn = '';
-    if (dom.is_pinned) {
-      pinBtn = `
-        <button type="button" class="btn-pin-toggle active" data-id="${dom.id}" data-action="toggle-pin" title="已置顶（点击取消置顶）">
-          <svg class="pin-icon" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M16 12V4h1V2H7v2h1v8l-2 2v2h5.2v6l1 1 1-1v-6H18v-2l-2-2z"/>
-          </svg>
-        </button>
-      `;
-    } else {
-      pinBtn = `
-        <button type="button" class="btn-pin-toggle" data-id="${dom.id}" data-action="toggle-pin" title="点击置顶此监控目标">
-          <svg class="pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M16 12V4h1V2H7v2h1v8l-2 2v2h5.2v6l1 1 1-1v-6H18v-2l-2-2z"/>
-          </svg>
-        </button>
-      `;
-    }
-
     const muteBadge = dom.notify_disabled ? `<span class="mute-tag" data-tooltip="已关闭异常告警推送"><svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13.73 21a2 2 0 0 1-3.46 0"/><path d="M18.63 13A17.89 17.89 0 0 1 18 8"/><path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14"/><line x1="1" y1="1" x2="23" y2="23"/></svg>免打扰</span>` : '';
 
     const domApex = (getApexDomain(dom.host) || dom.host).toLowerCase();
@@ -2276,10 +2467,7 @@ function renderAllTable(domains) {
           </div>
         </td>
         <td>
-          <div style="display: flex; align-items: center; gap: 0.5rem; white-space: nowrap !important;">
-            ${sslBadge}
-            ${(dom.check_ssl !== false && dom.ssl_issuer) ? `<span class="cert-issuer-inline" title="证书颁发者: ${escapeHtml(dom.ssl_issuer)} · 到期: ${dom.ssl_expires_at ? formatDate(dom.ssl_expires_at) : ''}">${escapeHtml(dom.ssl_issuer)}</span>` : ''}
-          </div>
+          ${sslCellHtml}
           ${multiHostDetailsHtml}
         </td>
         <td class="time-cell" data-tooltip="${lastCheckedFull}">${lastChecked}</td>
@@ -2315,8 +2503,22 @@ function renderAllTable(domains) {
   attachActionEvents();
 }
 
+// 绑定点击证书颁发者 / 共用证书徽标事件
+function attachCertInspectEvents() {
+  document.querySelectorAll('.js-open-cert').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const fp = btn.dataset.fp || '';
+      const domId = parseInt(btn.dataset.domainId, 10) || 0;
+      const nodeName = btn.dataset.node || '';
+      openCertificateModal(fp, domId, nodeName);
+    });
+  });
+}
+
 // 主域名聚合列表的事件监听（点击进入二级子域名视图、批量刷新）
 function attachGroupEvents() {
+  attachCertInspectEvents();
   function navigateToSubdomains(apex) {
     state.viewMode = 'subdomains';
     state.currentApex = apex;
@@ -2546,6 +2748,8 @@ function attachActionEvents() {
       }
     });
   });
+
+  attachCertInspectEvents();
 }
 
 // Search & Filter
@@ -3078,6 +3282,26 @@ function parseShoutrrrUrl(rawUrl) {
         raw: str,
       };
     }
+    if (str.startsWith('pushplus://')) {
+      let desc = 'PushPlus 推送加';
+      try {
+        const u = new URL(str.replace('pushplus://', 'http://'));
+        const token = u.pathname.replace(/^\//, '') || u.hostname || '';
+        const tokenPreview = token.length > 8 ? `${token.slice(0, 4)}...${token.slice(-4)}` : token;
+        const method = (u.searchParams.get('method') || 'POST').toUpperCase();
+        const ch = u.searchParams.get('channel') || 'wechat';
+        const tpl = u.searchParams.get('template') || 'markdown';
+        desc = `渠道: ${ch} (${method}) · Token: ${tokenPreview} · 模板: ${tpl}`;
+      } catch {
+        desc = str;
+      }
+      return {
+        type: 'PushPlus',
+        badge: 'badge-emerald',
+        desc: desc,
+        raw: str,
+      };
+    }
     if (str.startsWith('bark://')) {
       const atIdx = str.indexOf('@');
       const key = atIdx > 7 ? str.slice(7, atIdx) : '';
@@ -3224,6 +3448,20 @@ function loadChannelToForm(index) {
       const ch = u.searchParams.get('channels') || u.searchParams.get('chats') || '';
       document.getElementById('ch-tg-token').value = token;
       document.getElementById('ch-tg-chatid').value = ch;
+      return;
+    }
+    if (str.startsWith('pushplus://')) {
+      switchType('pushplus');
+      const u = new URL(str.replace('pushplus://', 'http://'));
+      const token = u.pathname.replace(/^\//, '') || u.hostname || '';
+      document.getElementById('ch-pushplus-token').value = token;
+      document.getElementById('ch-pushplus-method').value = (u.searchParams.get('method') || 'POST').toUpperCase();
+      document.getElementById('ch-pushplus-channel').value = u.searchParams.get('channel') || 'wechat';
+      document.getElementById('ch-pushplus-template').value = u.searchParams.get('template') || 'markdown';
+      document.getElementById('ch-pushplus-topic').value = u.searchParams.get('topic') || '';
+      document.getElementById('ch-pushplus-option').value = u.searchParams.get('option') || '';
+      document.getElementById('ch-pushplus-to').value = u.searchParams.get('to') || '';
+      document.getElementById('ch-pushplus-host').value = (u.hostname && u.hostname !== 'www.pushplus.plus' && u.hostname !== token) ? u.hostname : 'www.pushplus.plus';
       return;
     }
     if (str.startsWith('bark://')) {
@@ -3438,6 +3676,40 @@ if (btnAddChannel) {
       url = `telegram://${token}@telegram?channels=${chatId}`;
       document.getElementById('ch-tg-token').value = '';
       document.getElementById('ch-tg-chatid').value = '';
+    } else if (type === 'pushplus') {
+      const token = document.getElementById('ch-pushplus-token').value.trim();
+      const method = (document.getElementById('ch-pushplus-method').value || 'POST').trim().toUpperCase();
+      const channel = document.getElementById('ch-pushplus-channel').value.trim() || 'wechat';
+      const template = document.getElementById('ch-pushplus-template').value.trim() || 'markdown';
+      const topic = document.getElementById('ch-pushplus-topic').value.trim();
+      const option = document.getElementById('ch-pushplus-option').value.trim();
+      const to = document.getElementById('ch-pushplus-to').value.trim();
+      let host = document.getElementById('ch-pushplus-host').value.trim() || 'www.pushplus.plus';
+      host = host.replace(/^https?:\/\//, '').replace(/\/+$/, '');
+
+      if (!token) {
+        showToast('请填写 PushPlus 用户 Token', 'error');
+        return;
+      }
+
+      const qParts = [];
+      if (method !== 'POST') qParts.push(`method=${encodeURIComponent(method)}`);
+      if (channel && channel !== 'wechat') qParts.push(`channel=${encodeURIComponent(channel)}`);
+      if (template && template !== 'markdown') qParts.push(`template=${encodeURIComponent(template)}`);
+      if (topic) qParts.push(`topic=${encodeURIComponent(topic)}`);
+      if (option) qParts.push(`option=${encodeURIComponent(option)}`);
+      if (to) qParts.push(`to=${encodeURIComponent(to)}`);
+
+      const qStr = qParts.length > 0 ? `?${qParts.join('&')}` : '';
+      if (host && host !== 'www.pushplus.plus') {
+        url = `pushplus://${host}/${token}${qStr}`;
+      } else {
+        url = `pushplus://${token}${qStr}`;
+      }
+      document.getElementById('ch-pushplus-token').value = '';
+      document.getElementById('ch-pushplus-topic').value = '';
+      document.getElementById('ch-pushplus-option').value = '';
+      document.getElementById('ch-pushplus-to').value = '';
     } else if (type === 'bark') {
       const key = document.getElementById('ch-bark-key').value.trim();
       let host = document.getElementById('ch-bark-host').value.trim() || 'api.day.app';
@@ -5275,9 +5547,256 @@ function initNotificationCenter() {
   }, 30000);
 }
 
+// 原生 <dialog> 证书详情弹窗控制与关联域名跳转
+function jumpToDomainTarget(targetId) {
+  const target = state.domains.find(d => d.id === targetId);
+  if (!target) return;
+
+  const apex = (getApexDomain(target.host) || target.host).toLowerCase();
+  state.searchQuery = '';
+  if (elements.searchInput) elements.searchInput.value = '';
+  state.activeFilter = 'all';
+  updateFilterActiveUI('all');
+
+  if (state.viewMode !== 'all') {
+    state.viewMode = 'subdomains';
+    state.currentApex = apex;
+  }
+
+  // 计算目标所在分页，确保跳转后可直接滚动定位
+  let listForPage = [];
+  if (state.viewMode === 'subdomains') {
+    listForPage = state.domains.filter(d => (getApexDomain(d.host) || d.host).toLowerCase() === apex);
+    listForPage.sort((a, b) => {
+      const rankDiff = getDomainRank(b) - getDomainRank(a);
+      if (rankDiff !== 0) return rankDiff;
+      const isARoot = a.host.toLowerCase() === apex ? 1 : 0;
+      const isBRoot = b.host.toLowerCase() === apex ? 1 : 0;
+      if (isBRoot !== isARoot) return isBRoot - isARoot;
+      return a.id - b.id;
+    });
+  } else {
+    listForPage = [...state.domains].sort((a, b) => {
+      const rankDiff = getDomainRank(b) - getDomainRank(a);
+      if (rankDiff !== 0) return rankDiff;
+      return a.id - b.id;
+    });
+  }
+
+  const idx = listForPage.findIndex(d => d.id === targetId);
+  state.currentPage = idx >= 0 ? Math.floor(idx / state.pageSize) + 1 : 1;
+  renderDashboard();
+
+  requestAnimationFrame(() => {
+    const row = document.querySelector(`#domains-table-body tr[data-id="${targetId}"]`);
+    if (row) {
+      row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      row.classList.remove('row-highlight-flash');
+      void row.offsetWidth;
+      row.classList.add('row-highlight-flash');
+      row.addEventListener('animationend', () => {
+        row.classList.remove('row-highlight-flash');
+      }, { once: true });
+    }
+  });
+}
+
+function openCertificateModal(fp, sourceDomainId, nodeName) {
+  const dialog = document.getElementById('modal-cert-details');
+  if (!dialog) return;
+
+  if (typeof hideGlobalTooltip === 'function') {
+    hideGlobalTooltip();
+  }
+
+  const certIndex = state.certIndex || buildCertificateIndex(state.domains);
+  const bucket = fp ? certIndex.byFingerprint.get(fp) : null;
+  const sourceDom = state.domains.find(d => d.id === sourceDomainId) || null;
+  let sourceNode = null;
+  if (sourceDom && sourceDom.multi_host && sourceDom.ssl_details && nodeName) {
+    try {
+      const nodes = JSON.parse(sourceDom.ssl_details);
+      sourceNode = nodes.find(n => n.node === nodeName) || null;
+    } catch (e) {}
+  }
+
+  const certInfo = bucket?.certInfo || parseCertInfo(sourceDom, sourceNode);
+  const uniqueDomains = bucket?.uniqueDomains || (sourceDom ? [{
+    domainId: sourceDom.id,
+    host: sourceDom.host,
+    port: sourceDom.port || '443',
+    status: sourceNode?.status || sourceDom.ssl_status,
+    daysLeft: typeof sourceNode?.days_left === 'number' ? sourceNode.days_left : sourceDom.ssl_days_left,
+    expiresAt: sourceNode?.expires_at || sourceDom.ssl_expires_at,
+    nodes: nodeName ? [nodeName] : [],
+  }] : []);
+
+  const classification = bucket?.classification || classifyCertificate(certInfo, uniqueDomains.length);
+  const typeBadge = document.getElementById('cert-dialog-type-badge');
+  if (typeBadge) {
+    typeBadge.textContent = classification.label;
+    typeBadge.classList.remove('hidden');
+  }
+
+  const sharedBanner = document.getElementById('cert-dialog-shared-alert');
+  const sharedText = document.getElementById('cert-dialog-shared-text');
+  if (sharedBanner && sharedText) {
+    if (uniqueDomains.length > 1) {
+      sharedBanner.classList.remove('hidden');
+      sharedText.textContent = `发现共有 ${uniqueDomains.length} 个监控域名使用同一张 SSL 证书（${classification.label}）。证书续期、吊销或配置变更会同步影响以下所有域名。`;
+    } else {
+      sharedBanner.classList.add('hidden');
+      sharedText.textContent = '';
+    }
+  }
+
+  const metaEl = document.getElementById('cert-dialog-meta');
+  const subjectVal = certInfo?.subject || sourceDom?.host || '-';
+  const issuerVal = certInfo?.issuer || bucket?.issuer || sourceNode?.issuer || sourceDom?.ssl_issuer || '-';
+  const serialVal = certInfo?.serial_number || '-';
+  const notBeforeVal = certInfo?.not_before ? formatDate(certInfo.not_before) : '-';
+  const notAfterRaw = certInfo?.not_after || bucket?.expiresAt || sourceNode?.expires_at || sourceDom?.ssl_expires_at;
+  const notAfterVal = notAfterRaw ? formatDate(notAfterRaw) : '-';
+  const activeFP = fp || certInfo?.fingerprint || '';
+
+  if (metaEl) {
+    metaEl.innerHTML = `
+      <div class="cert-meta-item">
+        <dt>主域名 / Subject (CN)</dt>
+        <dd>${escapeHtml(subjectVal)}</dd>
+      </div>
+      <div class="cert-meta-item">
+        <dt>颁发者 (Issuer)</dt>
+        <dd>${escapeHtml(issuerVal)}</dd>
+      </div>
+      <div class="cert-meta-item">
+        <dt>有效期区间</dt>
+        <dd>${escapeHtml(notBeforeVal)} ~ ${escapeHtml(notAfterVal)}</dd>
+      </div>
+      <div class="cert-meta-item">
+        <dt>序列号 (Serial)</dt>
+        <dd class="cert-fp-code">${escapeHtml(serialVal)}</dd>
+      </div>
+      <div class="cert-meta-item cert-meta-full">
+        <dt>SHA-256 指纹</dt>
+        <dd>
+          ${activeFP ? `
+            <div class="cert-fp-row">
+              <span class="cert-fp-code">${escapeHtml(activeFP)}</span>
+              <button type="button" id="btn-copy-cert-fp" class="btn btn-secondary btn-sm">复制指纹</button>
+            </div>
+          ` : '<span class="text-muted">尚未采集指纹（点击列表「刷新」后将自动采集完整 X.509 信息）</span>'}
+        </dd>
+      </div>
+    `;
+    const copyBtn = document.getElementById('btn-copy-cert-fp');
+    if (copyBtn && activeFP) {
+      copyBtn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(activeFP);
+          showToast('已复制证书 SHA-256 指纹', 'success');
+        } catch (err) {
+          showToast('复制失败，请手动选中复制', 'error');
+        }
+      });
+    }
+  }
+
+  const sanListEl = document.getElementById('cert-dialog-san-list');
+  if (sanListEl) {
+    const dnsNames = classification.dnsNames || [];
+    if (dnsNames.length === 0) {
+      sanListEl.innerHTML = `<span class="text-muted text-sm">${activeFP ? '证书未声明 DNS SAN 列表' : '刷新检测后将展示证书覆盖的泛域名与多域名 SAN 列表'}</span>`;
+    } else {
+      sanListEl.innerHTML = dnsNames.map(san => {
+        const isMatched = certIndex.monitoredHosts.has(san) || (san.startsWith('*.') && Array.from(certIndex.monitoredHosts).some(h => h.endsWith(san.slice(1))));
+        return `<span class="cert-san-tag${isMatched ? ' is-monitored' : ''}">${escapeHtml(san)}</span>`;
+      }).join('');
+    }
+  }
+
+  const targetsCountEl = document.getElementById('cert-dialog-targets-count');
+  if (targetsCountEl) {
+    targetsCountEl.textContent = `共 ${uniqueDomains.length} 个监控目标`;
+  }
+
+  const targetsEl = document.getElementById('cert-dialog-targets');
+  if (targetsEl) {
+    if (uniqueDomains.length === 0) {
+      targetsEl.innerHTML = `<p class="text-muted text-sm">暂无关联监控目标</p>`;
+    } else {
+      targetsEl.innerHTML = uniqueDomains.map(entry => {
+        const isCurrent = entry.domainId === sourceDomainId;
+        const st = getCertStatusDisplay(entry.status, entry.daysLeft);
+        const nodeText = entry.nodes && entry.nodes.length > 0 ? `<span class="text-muted text-sm">(${escapeHtml(entry.nodes.join(', '))})</span>` : '';
+        return `
+          <button type="button" class="cert-linked-item${isCurrent ? ' is-current' : ''}" data-jump-domain-id="${entry.domainId}">
+            <span class="cert-linked-main">
+              <span class="cert-linked-host">${escapeHtml(entry.host)}${entry.port && entry.port !== '443' ? ':' + escapeHtml(entry.port) : ''}</span>
+              ${nodeText}
+              ${isCurrent ? '<span class="badge badge-info">当前</span>' : ''}
+            </span>
+            <span class="cert-linked-meta">
+              <span class="status-badge ${st.cls}">${escapeHtml(st.text)}</span>
+              <span class="cert-linked-jump">定位 →</span>
+            </span>
+          </button>
+        `;
+      }).join('');
+
+      targetsEl.querySelectorAll('.cert-linked-item').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const targetId = parseInt(btn.dataset.jumpDomainId, 10);
+          if (dialog.open) dialog.close();
+          if (targetId) jumpToDomainTarget(targetId);
+        });
+      });
+    }
+  }
+
+  if (!dialog.open) {
+    dialog.showModal();
+  }
+}
+
+function initCertDialog() {
+  const dialog = document.getElementById('modal-cert-details');
+  const closeBtn = document.getElementById('btn-close-cert-dialog');
+  if (!dialog) return;
+
+  if (closeBtn) {
+    closeBtn.addEventListener('click', () => {
+      if (dialog.open) dialog.close();
+    });
+  }
+
+  dialog.addEventListener('close', () => {
+    dialog.returnValue = '';
+  });
+
+  // Safari 等暂未支持 <dialog closedby="any"> 的浏览器轻触背景关闭兼容
+  if (!('closedBy' in HTMLDialogElement.prototype)) {
+    let downOutside = false;
+    const isOutside = (e) => {
+      const rect = dialog.getBoundingClientRect();
+      return e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom;
+    };
+    dialog.addEventListener('pointerdown', (e) => {
+      downOutside = e.target === dialog && isOutside(e);
+    });
+    dialog.addEventListener('pointerup', (e) => {
+      if (downOutside && e.target === dialog && isOutside(e)) {
+        dialog.close();
+      }
+      downOutside = false;
+    });
+  }
+}
+
 // Start Application
 initGlobalTooltip();
 initBrandLogo();
 initThemeManager();
+initCertDialog();
 initNotificationCenter();
 checkAuth();

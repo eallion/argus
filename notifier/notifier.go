@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/containrrr/shoutrrr"
+	"github.com/containrrr/shoutrrr/pkg/types"
 )
 
 type Config struct {
@@ -117,6 +118,262 @@ func (n *Notifier) sendGotify(rawURL, title, message string) error {
 	return nil
 }
 
+type pushplusPayload struct {
+	Token       string `json:"token"`
+	Title       string `json:"title,omitempty"`
+	Content     string `json:"content"`
+	Template    string `json:"template,omitempty"`
+	Channel     string `json:"channel,omitempty"`
+	Topic       string `json:"topic,omitempty"`
+	Option      string `json:"option,omitempty"`
+	To          string `json:"to,omitempty"`
+	CallbackURL string `json:"callbackUrl,omitempty"`
+}
+
+type pushplusResponse struct {
+	Code int         `json:"code"`
+	Msg  string      `json:"msg"`
+	Data interface{} `json:"data"`
+}
+
+// sendPushplus sends a notification via pushplus (推送加) open API (supporting POST / GET and channels).
+func (n *Notifier) sendPushplus(rawURL, title, message string) error {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("pushplus url 解析失败: %w", err)
+	}
+
+	apiHost := "www.pushplus.plus"
+	token := ""
+
+	cleanPath := strings.Trim(u.Path, "/")
+	if strings.Contains(u.Host, ".") {
+		apiHost = u.Host
+		token = cleanPath
+	} else if u.Host != "" {
+		token = u.Host
+	} else {
+		token = cleanPath
+	}
+
+	if token == "" {
+		return fmt.Errorf("pushplus url 缺少用户 Token")
+	}
+
+	q := u.Query()
+	scheme := "https"
+	if q.Get("tls") == "false" || q.Get("http") == "true" || strings.HasPrefix(apiHost, "localhost") || strings.HasPrefix(apiHost, "127.0.0.1") {
+		scheme = "http"
+	}
+
+	return n.sendPushplusFromQuery(scheme, apiHost, "/send", token, q, title, message)
+}
+
+// sendPushplusWebhook handles generic+http(s)://...pushplus.plus/... webhook URLs with full title and payload fields.
+func (n *Notifier) sendPushplusWebhook(innerURL, title, message string) error {
+	u, err := url.Parse(innerURL)
+	if err != nil {
+		return fmt.Errorf("pushplus webhook url 解析失败: %w", err)
+	}
+
+	q := u.Query()
+	token := strings.TrimSpace(q.Get("token"))
+	if token == "" {
+		parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+		if len(parts) >= 2 && parts[0] == "send" {
+			token = strings.TrimSpace(parts[1])
+		} else if len(parts) == 1 && parts[0] != "" && parts[0] != "send" {
+			token = strings.TrimSpace(parts[0])
+		}
+	}
+	if token == "" {
+		return fmt.Errorf("pushplus webhook url 缺少用户 Token")
+	}
+
+	scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
+	if scheme != "http" {
+		scheme = "https"
+	}
+	if q.Get("tls") == "false" || strings.EqualFold(q.Get("disabletls"), "yes") || q.Get("http") == "true" {
+		scheme = "http"
+	}
+
+	endpointPath := "/send"
+	if strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/send") && u.Path != "" {
+		endpointPath = u.Path
+	}
+
+	return n.sendPushplusFromQuery(scheme, u.Host, endpointPath, token, q, title, message)
+}
+
+func (n *Notifier) sendPushplusFromQuery(scheme, apiHost, endpointPath, token string, q url.Values, title, message string) error {
+	method := strings.ToUpper(strings.TrimSpace(q.Get("method")))
+	if method != "GET" {
+		method = "POST"
+	}
+
+	channel := strings.TrimSpace(q.Get("channel"))
+	template := strings.TrimSpace(q.Get("template"))
+	if template == "" {
+		template = "markdown"
+	}
+	topic := strings.TrimSpace(q.Get("topic"))
+	option := strings.TrimSpace(q.Get("option"))
+	if option == "" {
+		option = strings.TrimSpace(q.Get("webhook"))
+	}
+	to := strings.TrimSpace(q.Get("to"))
+	callbackURL := strings.TrimSpace(q.Get("callbackUrl"))
+
+	return n.sendPushplusAPI(scheme, apiHost, endpointPath, token, method, channel, template, topic, option, to, callbackURL, title, message)
+}
+
+func (n *Notifier) sendPushplusAPI(scheme, apiHost, endpointPath, token, method, channel, template, topic, option, to, callbackURL, title, message string) error {
+	if endpointPath == "" {
+		endpointPath = "/send"
+	}
+	var req *http.Request
+	var err error
+	if method == "GET" {
+		vals := url.Values{}
+		vals.Set("token", token)
+		if title != "" {
+			vals.Set("title", title)
+		}
+		vals.Set("content", message)
+		if template != "" {
+			vals.Set("template", template)
+		}
+		if channel != "" {
+			vals.Set("channel", channel)
+		}
+		if topic != "" {
+			vals.Set("topic", topic)
+		}
+		if option != "" {
+			vals.Set("option", option)
+		}
+		if to != "" {
+			vals.Set("to", to)
+		}
+		if callbackURL != "" {
+			vals.Set("callbackUrl", callbackURL)
+		}
+		endpoint := fmt.Sprintf("%s://%s%s?%s", scheme, apiHost, endpointPath, vals.Encode())
+		req, err = http.NewRequest("GET", endpoint, nil)
+		if err != nil {
+			return fmt.Errorf("pushplus 创建 GET 请求失败: %w", err)
+		}
+	} else {
+		endpoint := fmt.Sprintf("%s://%s%s", scheme, apiHost, endpointPath)
+		payload := pushplusPayload{
+			Token:       token,
+			Title:       title,
+			Content:     message,
+			Template:    template,
+			Channel:     channel,
+			Topic:       topic,
+			Option:      option,
+			To:          to,
+			CallbackURL: callbackURL,
+		}
+		bodyBytes, err := json.Marshal(payload)
+		if err != nil {
+			return fmt.Errorf("pushplus 序列化 JSON 失败: %w", err)
+		}
+		req, err = http.NewRequest("POST", endpoint, bytes.NewBuffer(bodyBytes))
+		if err != nil {
+			return fmt.Errorf("pushplus 创建 POST 请求失败: %w", err)
+		}
+		req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	}
+
+	resp, err := n.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("pushplus 网络请求失败: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Errorf("pushplus 读取响应失败: %w", err)
+	}
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("pushplus 响应状态码 %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+
+	var apiResp pushplusResponse
+	if err := json.Unmarshal(respBody, &apiResp); err != nil {
+		return fmt.Errorf("pushplus 解析响应失败: %w (响应内容: %s)", err, strings.TrimSpace(string(respBody)))
+	}
+
+	if apiResp.Code != 200 {
+		errMsg := apiResp.Msg
+		if errMsg == "" {
+			errMsg = fmt.Sprintf("未知错误代码 %d", apiResp.Code)
+		}
+		return fmt.Errorf("pushplus 推送失败 (%d): %s", apiResp.Code, errMsg)
+	}
+
+	return nil
+}
+
+func isPushplusURL(rawHTTPURL string) bool {
+	u, err := url.Parse(rawHTTPURL)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "pushplus.plus" || strings.HasSuffix(host, ".pushplus.plus")
+}
+
+func buildShoutrrrBodyAndParams(targetURL, title, message string) (string, types.Params) {
+	params := types.Params{}
+	if title != "" {
+		params.SetTitle(title)
+	}
+	formatted := message
+	if title != "" {
+		formatted = fmt.Sprintf("%s\n\n%s", title, message)
+	}
+
+	u, err := url.Parse(targetURL)
+	if err != nil {
+		return formatted, params
+	}
+	scheme := strings.ToLower(u.Scheme)
+	q := u.Query()
+
+	switch {
+	case scheme == "smtp" || scheme == "smtps" || scheme == "mattermost":
+		return formatted, params
+	case scheme == "discord":
+		if strings.EqualFold(q.Get("json"), "yes") {
+			return formatted, params
+		}
+		return message, params
+	case scheme == "telegram":
+		pm := strings.TrimSpace(q.Get("parsemode"))
+		if pm != "" && !strings.EqualFold(pm, "none") {
+			return formatted, params
+		}
+		return message, params
+	case scheme == "generic":
+		// generic:// without template sends params[messagekey] verbatim as raw text and drops TitleKey.
+		if strings.TrimSpace(q.Get("template")) == "" {
+			return formatted, params
+		}
+		return message, params
+	case strings.HasPrefix(scheme, "generic+"):
+		// Shoutrrr treats generic+http(s):// as a custom URL whose query props (e.g. template) are escaped,
+		// so generic's internal template remains empty and only params[messagekey] is posted.
+		return formatted, params
+	default:
+		return message, params
+	}
+}
+
 // SendSingle sends a notification to a single endpoint URL.
 func (n *Notifier) SendSingle(rawURL, title, message string) error {
 	trimmed := strings.TrimSpace(rawURL)
@@ -129,7 +386,22 @@ func (n *Notifier) SendSingle(rawURL, title, message string) error {
 		return n.sendGotify(trimmed, title, message)
 	}
 
-	// 2. SMTP 邮件处理 (若未指定 subject 参数，动态追加通知标题作为邮件主题，避免邮件客户端显示无主题)
+	// 2. PushPlus (推送加) 原生 REST API 投递 (支持 GET / POST、最新 channel 参数及自定义模板)
+	if strings.HasPrefix(trimmed, "pushplus://") {
+		return n.sendPushplus(trimmed, title, message)
+	}
+
+	// 2b. 通过通用 Webhook (generic+https://... 或 generic://www.pushplus.plus/...) 调用 PushPlus 时，自动补全 title 与 JSON 参数
+	if strings.HasPrefix(trimmed, "generic+") {
+		innerURL := strings.TrimPrefix(trimmed, "generic+")
+		if isPushplusURL(innerURL) {
+			return n.sendPushplusWebhook(innerURL, title, message)
+		}
+	} else if strings.HasPrefix(trimmed, "generic://") && isPushplusURL(trimmed) {
+		return n.sendPushplusWebhook("https://"+strings.TrimPrefix(trimmed, "generic://"), title, message)
+	}
+
+	// 3. SMTP 邮件处理 (若未指定 subject 参数，动态追加通知标题作为邮件主题，避免邮件客户端显示无主题)
 	targetURL := trimmed
 	if strings.HasPrefix(trimmed, "smtp://") || strings.HasPrefix(trimmed, "smtps://") {
 		if u, err := url.Parse(trimmed); err == nil {
@@ -142,10 +414,16 @@ func (n *Notifier) SendSingle(rawURL, title, message string) error {
 		}
 	}
 
-	// 3. 通用 Shoutrrr 发送
-	formatted := fmt.Sprintf("%s\n\n%s", title, message)
-	if err := shoutrrr.Send(targetURL, formatted); err != nil {
+	// 4. 通用 Shoutrrr 发送 (显式传递 params.SetTitle 以确保 generic json/bark/ntfy/slack/discord 等携带标题)
+	sender, err := shoutrrr.CreateSender(targetURL)
+	if err != nil {
 		return fmt.Errorf("shoutrrr: %w", err)
+	}
+	body, params := buildShoutrrrBodyAndParams(targetURL, title, message)
+	for _, sendErr := range sender.Send(body, &params) {
+		if sendErr != nil {
+			return fmt.Errorf("shoutrrr: %w", sendErr)
+		}
 	}
 	return nil
 }

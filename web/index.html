@@ -3,13 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="description" content="Argus - 现代化的极简轻量级 SSL 证书与域名到期监控守护系统，支持多渠道告警推送。" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="description" content="Argus - 极简轻量级 SSL 证书与域名到期监控系统，支持多渠道告警推送。" />
   <title>Argus - SSL 证书与域名监控</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/style.css?v=1.0.9" />
+  <link rel="stylesheet" href="/style.css?v=1.1.0" />
   <script>
     (function() {
       try {
@@ -318,7 +319,7 @@
       </section>
 
       <!-- 域名列表表格 -->
-      <section class="table-container glass-panel">
+      <section class="table-container glass-panel" role="region" aria-label="监控域名列表" tabindex="0">
         <table class="data-table">
           <thead id="domains-table-head">
             <tr>
@@ -482,23 +483,9 @@
       <div class="modal-body">
         <!-- 标签页：DNS API 动态导入 -->
         <div id="tab-dns-api-import" class="backup-panel active">
-          <div class="dns-api-intro glass-subpanel">
-            <div class="dns-api-intro-icon">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="12" cy="12" r="10"></circle>
-                <path d="M2 12h20"></path>
-                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
-              </svg>
-            </div>
-            <div class="dns-api-intro-text">
-              <div class="dns-api-intro-title">域名 API 同步</div>
-              <div class="dns-api-intro-desc">
-                支持接入 Cloudflare、阿里云 DNS、腾讯云 / DNSPod、阿里云 ESA、腾讯云 EdgeOne、华为云、AWS Route 53、GoDaddy、DigitalOcean、Vultr 等常见平台，通过 API 自动枚举并导入子域名；可为目标域名定制子域名黑名单，自动过滤并排除不需要监控的子域名。
-              </div>
-            </div>
-          </div>
+          <p class="form-help dns-api-concise-note">选择云厂商凭据后可自动同步新增与已删除的子域名解析，并支持按规则排除无需监控的主机。</p>
 
-          <form id="dns-api-sync-form" class="mt-4">
+          <form id="dns-api-sync-form" class="mt-3">
             <div class="settings-grid">
               <div class="form-group">
                 <label for="dns-sync-provider-select">选择 DNS 服务商 / 凭据 <span class="text-rose">*</span></label>
@@ -1202,6 +1189,7 @@ another-site.net"></textarea>
                 <label for="select-channel-type">选择通知类型</label>
                 <select id="select-channel-type" class="channel-select">
                   <option value="telegram">Telegram 机器人 (Bot Token + Chat ID)</option>
+                  <option value="pushplus">PushPlus 推送加 (微信/App/多渠道)</option>
                   <option value="bark">Bark (iOS 即时推送)</option>
                   <option value="discord">Discord Webhook</option>
                   <option value="slack">Slack Webhook</option>
@@ -1334,6 +1322,66 @@ another-site.net"></textarea>
                 <div class="form-group">
                   <label for="ch-webhook-url">Webhook URL (HTTP POST)</label>
                   <input type="text" id="ch-webhook-url" placeholder="https://example.com/api/webhook" />
+                  <small class="form-help">指向 pushplus.plus 时会自动携带 title 与 content；其他自定义地址将以纯文本推送标题与正文（JSON 模板可使用「自定义 URL」填写 <code>generic://host/path?template=json</code>）</small>
+                </div>
+              </div>
+
+              <!-- PushPlus -->
+              <div id="fields-pushplus" class="channel-field-group hidden">
+                <div class="settings-grid">
+                  <div class="form-group">
+                    <label for="ch-pushplus-token">用户 Token (必填)</label>
+                    <input type="text" id="ch-pushplus-token" placeholder="PushPlus 个人中心获取的 token" />
+                  </div>
+                  <div class="form-group">
+                    <label for="ch-pushplus-method">请求方式 (Method)</label>
+                    <select id="ch-pushplus-method" class="channel-select">
+                      <option value="POST" selected>POST (推荐，支持完整 Markdown)</option>
+                      <option value="GET">GET (URL 参数提交)</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label for="ch-pushplus-channel">发送渠道 (Channel)</label>
+                    <input type="text" id="ch-pushplus-channel" list="pushplus-channel-list" placeholder="默认 wechat" value="wechat" />
+                    <datalist id="pushplus-channel-list">
+                      <option value="wechat">微信公众号 (默认)</option>
+                      <option value="app">PushPlus 官方 App</option>
+                      <option value="extension">浏览器插件</option>
+                      <option value="cp">企业微信应用 (需配 option)</option>
+                      <option value="webhook">第三方 Webhook (需配 option)</option>
+                      <option value="mail">邮件推送</option>
+                      <option value="qq">QQ 机器人</option>
+                      <option value="sms">短信 (需付费积分)</option>
+                      <option value="voice">电话语音 (需付费积分)</option>
+                    </datalist>
+                    <small class="form-help">支持英文逗号组合多渠道（如 wechat,app）</small>
+                  </div>
+                  <div class="form-group">
+                    <label for="ch-pushplus-template">消息模板 (Template)</label>
+                    <select id="ch-pushplus-template" class="channel-select">
+                      <option value="markdown" selected>Markdown (格式化文本，推荐)</option>
+                      <option value="html">HTML (富文本排版)</option>
+                      <option value="txt">纯文本 (TXT)</option>
+                      <option value="json">JSON</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label for="ch-pushplus-topic">群组编码 (Topic，可选)</label>
+                    <input type="text" id="ch-pushplus-topic" placeholder="群组编码，留空则发送给自己" />
+                  </div>
+                  <div class="form-group">
+                    <label for="ch-pushplus-option">渠道配置参数 (Option，可选)</label>
+                    <input type="text" id="ch-pushplus-option" placeholder="企业微信 cpCode 或 Webhook 编码" />
+                    <small class="form-help">使用 <code>channel=webhook</code> 时，需在 PushPlus 后台 Webhook 模板中包含 <code>{title}</code> 与 <code>{content}</code></small>
+                  </div>
+                  <div class="form-group">
+                    <label for="ch-pushplus-to">好友令牌 / 用户ID (To，可选)</label>
+                    <input type="text" id="ch-pushplus-to" placeholder="接收人好友令牌，多个用逗号隔开" />
+                  </div>
+                  <div class="form-group">
+                    <label for="ch-pushplus-host">自定义服务域名 (可选)</label>
+                    <input type="text" id="ch-pushplus-host" placeholder="www.pushplus.plus" value="www.pushplus.plus" />
+                  </div>
                 </div>
               </div>
 
@@ -1767,12 +1815,53 @@ wecombot://bot_key"></textarea>
     </div>
   </div>
 
+  <!-- 原生 SSL 证书关联详情弹窗 (<dialog>) -->
+  <dialog id="modal-cert-details" class="cert-dialog" closedby="any" aria-labelledby="cert-dialog-title">
+    <div class="cert-dialog-header">
+      <div class="cert-dialog-title-wrap">
+        <h2 id="cert-dialog-title">SSL 证书详情</h2>
+        <span id="cert-dialog-type-badge" class="badge badge-info hidden"></span>
+      </div>
+      <button type="button" id="btn-close-cert-dialog" class="btn-icon modal-close" aria-label="关闭证书详情">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
+    </div>
+    <div class="cert-dialog-body">
+      <div id="cert-dialog-shared-alert" class="cert-shared-banner hidden" role="status">
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"></circle>
+          <line x1="12" y1="8" x2="12" y2="12"></line>
+          <line x1="12" y1="16" x2="12.01" y2="16"></line>
+        </svg>
+        <div id="cert-dialog-shared-text"></div>
+      </div>
+
+      <dl id="cert-dialog-meta" class="cert-meta-grid"></dl>
+
+      <section class="cert-section">
+        <h3 class="cert-section-title">覆盖域名 (SAN / Subject Alternative Names)</h3>
+        <div id="cert-dialog-san-list" class="cert-san-list"></div>
+      </section>
+
+      <section class="cert-section">
+        <div class="cert-section-header">
+          <h3 class="cert-section-title">正在使用此证书的监控域名</h3>
+          <span id="cert-dialog-targets-count" class="text-muted text-sm"></span>
+        </div>
+        <div id="cert-dialog-targets" class="cert-linked-list"></div>
+      </section>
+    </div>
+  </dialog>
+
   <!-- 全局悬浮 Tooltip 容器 (鼠标 Hover 触发) -->
   <div id="global-tooltip" class="global-tooltip" role="tooltip" aria-hidden="true">
     <div id="global-tooltip-text"></div>
     <div class="global-tooltip-arrow"></div>
   </div>
 
-  <script src="/app.js?v=1.0.9"></script>
+  <script src="/app.js?v=1.1.0"></script>
 </body>
 </html>

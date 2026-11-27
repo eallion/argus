@@ -1,8 +1,10 @@
 package checker
 
 import (
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -10,28 +12,68 @@ import (
 	"time"
 )
 
+// SSLCertInfo stores leaf X.509 metadata used for certificate inspection and shared-cert grouping
+type SSLCertInfo struct {
+	Fingerprint  string     `json:"fingerprint,omitempty"`
+	SerialNumber string     `json:"serial_number,omitempty"`
+	Subject      string     `json:"subject,omitempty"`
+	Issuer       string     `json:"issuer,omitempty"`
+	NotBefore    *time.Time `json:"not_before,omitempty"`
+	NotAfter     *time.Time `json:"not_after,omitempty"`
+	DNSNames     []string   `json:"dns_names,omitempty"`
+}
+
 type SSLResult struct {
-	Target    string
-	Host      string
-	Port      string
-	Issuer    string
-	Subject   string
-	ExpiresAt time.Time
-	DaysLeft  int
-	IsExpired bool
-	Error     error
+	Target       string
+	Host         string
+	Port         string
+	Issuer       string
+	Subject      string
+	Fingerprint  string
+	SerialNumber string
+	NotBefore    time.Time
+	DNSNames     []string
+	ExpiresAt    time.Time
+	DaysLeft     int
+	IsExpired    bool
+	Error        error
+}
+
+// ToCertInfo converts an SSLResult into an inspectable SSLCertInfo payload
+func (r SSLResult) ToCertInfo() *SSLCertInfo {
+	if r.Fingerprint == "" && r.Subject == "" && len(r.DNSNames) == 0 {
+		return nil
+	}
+	info := &SSLCertInfo{
+		Fingerprint:  r.Fingerprint,
+		SerialNumber: r.SerialNumber,
+		Subject:      r.Subject,
+		Issuer:       r.Issuer,
+		DNSNames:     append([]string(nil), r.DNSNames...),
+	}
+	if !r.NotBefore.IsZero() {
+		nb := r.NotBefore
+		info.NotBefore = &nb
+	}
+	if !r.ExpiresAt.IsZero() {
+		na := r.ExpiresAt
+		info.NotAfter = &na
+	}
+	return info
 }
 
 // NodeResult stores inspection detail for each specific node in multi-host mode
 type NodeResult struct {
-	Type      string     `json:"type,omitempty"` // A, AAAA, CNAME
-	Node      string     `json:"node"`
-	Alias     string     `json:"alias"`
-	DaysLeft  int        `json:"days_left"`
-	ExpiresAt *time.Time `json:"expires_at"`
-	Issuer    string     `json:"issuer"`
-	Status    string     `json:"status"` // "healthy", "info", "notice", "warning", "critical", "expired", "error"
-	Error     string     `json:"error"`
+	Type        string       `json:"type,omitempty"` // A, AAAA, CNAME
+	Node        string       `json:"node"`
+	Alias       string       `json:"alias"`
+	DaysLeft    int          `json:"days_left"`
+	ExpiresAt   *time.Time   `json:"expires_at"`
+	Issuer      string       `json:"issuer"`
+	Fingerprint string       `json:"fingerprint,omitempty"`
+	CertInfo    *SSLCertInfo `json:"cert_info,omitempty"`
+	Status      string       `json:"status"` // "healthy", "info", "notice", "warning", "critical", "expired", "error"
+	Error       string       `json:"error"`
 }
 
 type HostNodeConfig struct {
@@ -169,11 +211,31 @@ func CheckSSLWithSNI(sniHost, connectAddr, defaultPort string, timeout time.Dura
 	}
 
 	leaf := certs[0]
+	sum := sha256.Sum256(leaf.Raw)
+	res.Fingerprint = hex.EncodeToString(sum[:])
+	if leaf.SerialNumber != nil {
+		res.SerialNumber = strings.ToUpper(leaf.SerialNumber.Text(16))
+	}
 	res.Issuer = leaf.Issuer.CommonName
 	if res.Issuer == "" && len(leaf.Issuer.Organization) > 0 {
 		res.Issuer = leaf.Issuer.Organization[0]
 	}
 	res.Subject = leaf.Subject.CommonName
+	seenSAN := make(map[string]struct{}, len(leaf.DNSNames))
+	for _, san := range leaf.DNSNames {
+		cleanSAN := strings.ToLower(strings.TrimSpace(san))
+		if cleanSAN == "" {
+			continue
+		}
+		if _, exists := seenSAN[cleanSAN]; !exists {
+			seenSAN[cleanSAN] = struct{}{}
+			res.DNSNames = append(res.DNSNames, cleanSAN)
+		}
+	}
+	if len(res.DNSNames) == 0 && res.Subject != "" {
+		res.DNSNames = append(res.DNSNames, strings.ToLower(strings.TrimSpace(res.Subject)))
+	}
+	res.NotBefore = leaf.NotBefore
 	res.ExpiresAt = leaf.NotAfter
 	res.DaysLeft = int(time.Until(leaf.NotAfter).Hours() / 24)
 	if res.DaysLeft < 0 || time.Now().After(leaf.NotAfter) {

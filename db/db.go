@@ -40,8 +40,10 @@ type Domain struct {
 	CheckDomain     bool       `json:"check_domain"`
 	MultiHost       bool       `json:"multi_host"`
 	HostsList       string     `json:"hosts_list"`
-	SSLDetails      string     `json:"ssl_details"`
-	SSLDaysLeft     int        `json:"ssl_days_left"`
+	SSLDetails         string     `json:"ssl_details"`
+	SSLCertFingerprint string     `json:"ssl_cert_fingerprint"`
+	SSLCertInfo        string     `json:"ssl_cert_info"`
+	SSLDaysLeft        int        `json:"ssl_days_left"`
 	SSLExpiresAt    *time.Time `json:"ssl_expires_at"`
 	SSLIssuer       string     `json:"ssl_issuer"`
 	SSLStatus       string     `json:"ssl_status"` // "healthy", "warning", "critical", "expired", "error", "pending"
@@ -175,6 +177,8 @@ func (d *DB) migrate() error {
 		multi_host INTEGER NOT NULL DEFAULT 0,
 		hosts_list TEXT NOT NULL DEFAULT '',
 		ssl_details TEXT NOT NULL DEFAULT '',
+		ssl_cert_fingerprint TEXT NOT NULL DEFAULT '',
+		ssl_cert_info TEXT NOT NULL DEFAULT '',
 		ssl_days_left INTEGER NOT NULL DEFAULT 0,
 		ssl_expires_at DATETIME,
 		ssl_issuer TEXT NOT NULL DEFAULT '',
@@ -251,6 +255,8 @@ func (d *DB) migrate() error {
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN multi_host INTEGER NOT NULL DEFAULT 0")
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN hosts_list TEXT NOT NULL DEFAULT ''")
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN ssl_details TEXT NOT NULL DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN ssl_cert_fingerprint TEXT NOT NULL DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN ssl_cert_info TEXT NOT NULL DEFAULT ''")
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0")
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN notify_disabled INTEGER NOT NULL DEFAULT 0")
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN last_alert_ssl_tier INTEGER NOT NULL DEFAULT 0")
@@ -474,6 +480,7 @@ func (d *DB) DeletePasskey(id, userID int64) error {
 func (d *DB) GetAllDomains() ([]Domain, error) {
 	rows, err := d.db.Query(`
 		SELECT id, host, port, check_ssl, check_domain, multi_host, hosts_list, ssl_details,
+		       ssl_cert_fingerprint, ssl_cert_info,
 		       ssl_days_left, ssl_expires_at, ssl_issuer, ssl_status, ssl_error,
 		       domain_days_left, domain_expires_at, domain_status, domain_error,
 		       last_alert_ssl_tier, last_alert_domain_tier, last_alert_ssl_at, last_alert_domain_at,
@@ -492,6 +499,7 @@ func (d *DB) GetAllDomains() ([]Domain, error) {
 		var checkSSLInt, checkDomInt, multiHostInt, isPinnedInt, notifyDisabledInt int
 		if err := rows.Scan(
 			&dom.ID, &dom.Host, &dom.Port, &checkSSLInt, &checkDomInt, &multiHostInt, &dom.HostsList, &dom.SSLDetails,
+			&dom.SSLCertFingerprint, &dom.SSLCertInfo,
 			&dom.SSLDaysLeft, &dom.SSLExpiresAt, &dom.SSLIssuer, &dom.SSLStatus, &dom.SSLError,
 			&dom.DomainDaysLeft, &dom.DomainExpiresAt, &dom.DomainStatus, &dom.DomainError,
 			&dom.LastAlertSSLTier, &dom.LastAlertDomainTier, &dom.LastAlertSSLAt, &dom.LastAlertDomainAt,
@@ -514,6 +522,7 @@ func (d *DB) GetDomainByID(id int64) (*Domain, error) {
 	var checkSSLInt, checkDomInt, multiHostInt, isPinnedInt, notifyDisabledInt int
 	err := d.db.QueryRow(`
 		SELECT id, host, port, check_ssl, check_domain, multi_host, hosts_list, ssl_details,
+		       ssl_cert_fingerprint, ssl_cert_info,
 		       ssl_days_left, ssl_expires_at, ssl_issuer, ssl_status, ssl_error,
 		       domain_days_left, domain_expires_at, domain_status, domain_error,
 		       last_alert_ssl_tier, last_alert_domain_tier, last_alert_ssl_at, last_alert_domain_at,
@@ -522,6 +531,7 @@ func (d *DB) GetDomainByID(id int64) (*Domain, error) {
 		WHERE id = ?
 	`, id).Scan(
 		&dom.ID, &dom.Host, &dom.Port, &checkSSLInt, &checkDomInt, &multiHostInt, &dom.HostsList, &dom.SSLDetails,
+		&dom.SSLCertFingerprint, &dom.SSLCertInfo,
 		&dom.SSLDaysLeft, &dom.SSLExpiresAt, &dom.SSLIssuer, &dom.SSLStatus, &dom.SSLError,
 		&dom.DomainDaysLeft, &dom.DomainExpiresAt, &dom.DomainStatus, &dom.DomainError,
 		&dom.LastAlertSSLTier, &dom.LastAlertDomainTier, &dom.LastAlertSSLAt, &dom.LastAlertDomainAt,
@@ -681,20 +691,71 @@ func (d *DB) BatchDeleteDomains(ids []int64) error {
 
 func (d *DB) UpdateDomainCheckResult(
 	id int64,
-	sslDaysLeft int, sslExpiresAt *time.Time, sslIssuer, sslStatus, sslError, sslDetails string,
+	sslDaysLeft int, sslExpiresAt *time.Time, sslIssuer, sslStatus, sslError, sslDetails, sslCertFingerprint, sslCertInfo string,
 	domainDaysLeft int, domainExpiresAt *time.Time, domainStatus, domainError string,
 ) error {
 	now := time.Now().UTC()
 	_, err := d.db.Exec(`
 		UPDATE domains
 		SET ssl_days_left = ?, ssl_expires_at = ?, ssl_issuer = ?, ssl_status = ?, ssl_error = ?, ssl_details = ?,
+		    ssl_cert_fingerprint = ?, ssl_cert_info = ?,
 		    domain_days_left = ?, domain_expires_at = ?, domain_status = ?, domain_error = ?,
 		    last_checked_at = ?, updated_at = ?
 		WHERE id = ?
 	`, sslDaysLeft, sslExpiresAt, sslIssuer, sslStatus, sslError, sslDetails,
+		sslCertFingerprint, sslCertInfo,
 		domainDaysLeft, domainExpiresAt, domainStatus, domainError,
 		now, now, id)
 	return err
+}
+
+// GetSharedCertHosts returns other monitored hosts using the same leaf certificate SHA-256 fingerprint
+func (d *DB) GetSharedCertHosts(fingerprint string, excludeDomainID int64) ([]string, error) {
+	if fingerprint == "" {
+		return nil, nil
+	}
+	rows, err := d.db.Query(`
+		SELECT id, host, multi_host, ssl_details, ssl_cert_fingerprint
+		FROM domains
+		WHERE id != ? AND check_ssl = 1 AND (ssl_cert_fingerprint = ? OR multi_host = 1)
+		ORDER BY id ASC
+	`, excludeDomainID, fingerprint)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var hosts []string
+	seen := make(map[string]struct{})
+	for rows.Next() {
+		var id int64
+		var host, sslDetails, rowFP string
+		var multiHostInt int
+		if err := rows.Scan(&id, &host, &multiHostInt, &sslDetails, &rowFP); err != nil {
+			return nil, err
+		}
+		matched := rowFP == fingerprint
+		if !matched && multiHostInt == 1 && sslDetails != "" {
+			var nodes []struct {
+				Fingerprint string `json:"fingerprint"`
+			}
+			if json.Unmarshal([]byte(sslDetails), &nodes) == nil {
+				for _, node := range nodes {
+					if node.Fingerprint == fingerprint {
+						matched = true
+						break
+					}
+				}
+			}
+		}
+		if matched {
+			if _, ok := seen[host]; !ok {
+				seen[host] = struct{}{}
+				hosts = append(hosts, host)
+			}
+		}
+	}
+	return hosts, rows.Err()
 }
 
 func (d *DB) UpdateDomainAlertState(id int64, lastAlertSSLTier, lastAlertDomainTier int, lastAlertSSLAt, lastAlertDomainAt *time.Time) error {

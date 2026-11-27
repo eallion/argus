@@ -273,12 +273,26 @@ func main() {
 		}
 
 		if includeSSL && updated.CheckSSL {
+			alertedFingerprints := make([]string, 0, 2)
+			addAlertFP := func(fp string) {
+				if fp == "" {
+					return
+				}
+				for _, existing := range alertedFingerprints {
+					if existing == fp {
+						return
+					}
+				}
+				alertedFingerprints = append(alertedFingerprints, fp)
+			}
+
 			if updated.MultiHost && updated.SSLDetails != "" {
 				var nodes []checker.NodeResult
 				_ = json.Unmarshal([]byte(updated.SSLDetails), &nodes)
 				for _, n := range nodes {
 					if n.Status != "healthy" {
 						updateLevel(n.Status)
+						addAlertFP(n.Fingerprint)
 						label := n.Node
 						if n.Alias != "" {
 							label = fmt.Sprintf("%s (%s)", n.Node, n.Alias)
@@ -300,6 +314,7 @@ func main() {
 			} else {
 				if updated.SSLStatus != "healthy" && updated.SSLStatus != "skipped" {
 					updateLevel(updated.SSLStatus)
+					addAlertFP(updated.SSLCertFingerprint)
 					expStr := ""
 					if updated.SSLExpiresAt != nil {
 						expStr = updated.SSLExpiresAt.Format("2006-01-02")
@@ -312,6 +327,30 @@ func main() {
 						messages = append(messages, fmt.Sprintf("- SSL 证书 [%s]: 剩余 %d 天 (到期: %s, 颁发者: %s)",
 							sslLabel, updated.SSLDaysLeft, expStr, updated.SSLIssuer))
 					}
+				}
+			}
+
+			if len(alertedFingerprints) > 0 {
+				var sharedHosts []string
+				seenHost := make(map[string]struct{})
+				for _, fp := range alertedFingerprints {
+					hosts, err := database.GetSharedCertHosts(fp, updated.ID)
+					if err != nil {
+						continue
+					}
+					for _, h := range hosts {
+						if _, ok := seenHost[h]; !ok {
+							seenHost[h] = struct{}{}
+							sharedHosts = append(sharedHosts, h)
+						}
+					}
+				}
+				if len(sharedHosts) > 0 {
+					summary := strings.Join(sharedHosts, ", ")
+					if len(sharedHosts) > 5 {
+						summary = fmt.Sprintf("%s 等共 %d 个关联域名", strings.Join(sharedHosts[:5], ", "), len(sharedHosts))
+					}
+					messages = append(messages, fmt.Sprintf("- 共用证书提醒: 当前证书同时用于 %s（同为泛域名或合并 SAN 证书，请一并排查）", summary))
 				}
 			}
 		}
@@ -465,6 +504,8 @@ func main() {
 		sslDaysLeft := 0
 		sslIssuer := ""
 		sslDetails := ""
+		sslCertFingerprint := ""
+		sslCertInfo := ""
 
 		tiersList := parseAlertThresholds(database.GetSetting("alert_thresholds", "30,15,10,7,5,3,1"))
 		maxTier := 30
@@ -481,6 +522,8 @@ func main() {
 			worstDaysLeft := 999999
 			var earliestExpiresAt *time.Time
 			var allIssuers []string
+			var allFingerprints []string
+			var firstCertInfo *checker.SSLCertInfo
 			var errMsgs []string
 
 			statusWeight := map[string]int{
@@ -497,11 +540,28 @@ func main() {
 			for _, nc := range nodeConfigs {
 				nRes := checker.CheckSSLWithSNI(dom.Host, nc.Address, dom.Port, timeout)
 				nr := checker.NodeResult{
-					Type:     nc.Type,
-					Node:     nc.Address,
-					Alias:    nc.Alias,
-					DaysLeft: nRes.DaysLeft,
-					Issuer:   nRes.Issuer,
+					Type:        nc.Type,
+					Node:        nc.Address,
+					Alias:       nc.Alias,
+					DaysLeft:    nRes.DaysLeft,
+					Issuer:      nRes.Issuer,
+					Fingerprint: nRes.Fingerprint,
+					CertInfo:    nRes.ToCertInfo(),
+				}
+				if nRes.Fingerprint != "" {
+					seenFP := false
+					for _, fp := range allFingerprints {
+						if fp == nRes.Fingerprint {
+							seenFP = true
+							break
+						}
+					}
+					if !seenFP {
+						allFingerprints = append(allFingerprints, nRes.Fingerprint)
+						if firstCertInfo == nil && nr.CertInfo != nil {
+							firstCertInfo = nr.CertInfo
+						}
+					}
 				}
 				if nRes.Error != nil {
 					nr.Status = "error"
@@ -562,6 +622,14 @@ func main() {
 				} else if len(allIssuers) > 1 {
 					sslIssuer = fmt.Sprintf("多证书 (%d 个节点)", len(allIssuers))
 				}
+				if len(allFingerprints) == 1 {
+					sslCertFingerprint = allFingerprints[0]
+					if firstCertInfo != nil {
+						if b, err := json.Marshal(firstCertInfo); err == nil {
+							sslCertInfo = string(b)
+						}
+					}
+				}
 				if len(errMsgs) > 0 {
 					sslError = strings.Join(errMsgs, "; ")
 				}
@@ -570,6 +638,12 @@ func main() {
 			sslRes := checker.CheckSSL(targetStr, timeout)
 			sslDaysLeft = sslRes.DaysLeft
 			sslIssuer = sslRes.Issuer
+			sslCertFingerprint = sslRes.Fingerprint
+			if certInfo := sslRes.ToCertInfo(); certInfo != nil {
+				if b, err := json.Marshal(certInfo); err == nil {
+					sslCertInfo = string(b)
+				}
+			}
 
 			if sslRes.Error != nil {
 				sslStatus = "error"
@@ -623,7 +697,7 @@ func main() {
 		// Save to DB
 		err = database.UpdateDomainCheckResult(
 			dom.ID,
-			sslDaysLeft, sslExpiresAt, sslIssuer, sslStatus, sslError, sslDetails,
+			sslDaysLeft, sslExpiresAt, sslIssuer, sslStatus, sslError, sslDetails, sslCertFingerprint, sslCertInfo,
 			domainDaysLeft, domainExpiresAt, domainStatus, domainError,
 		)
 		if err != nil {

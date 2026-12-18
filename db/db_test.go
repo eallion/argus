@@ -66,3 +66,44 @@ func TestCertFingerprintAndSharedHosts(t *testing.T) {
 		t.Errorf("expected [cdn.example.com edge.other.org], got %v", shared)
 	}
 }
+
+func TestPendingAlertsOutboxHistoryAndPrune(t *testing.T) {
+	d, err := InitDB(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("Init db: %v", err)
+	}
+	defer d.Close()
+	dom, err := d.AddDomain("hist.example.com", "443", true, false, false, "", false, false, "")
+	if err != nil {
+		t.Fatalf("add domain: %v", err)
+	}
+	if err := d.AddCheckHistory(dom.ID, "healthy", 60, "skipped", 0, 123); err != nil {
+		t.Fatalf("AddCheckHistory: %v", err)
+	}
+	hist, err := d.GetCheckHistory(dom.ID, 10)
+	if err != nil || len(hist) != 1 || hist[0].LatencyMs != 123 {
+		t.Fatalf("unexpected history: %v err=%v", hist, err)
+	}
+	if err := d.UpsertPendingAlert("a.example.com", "fp1", []string{"- warn"}, "warning"); err != nil {
+		t.Fatalf("UpsertPendingAlert: %v", err)
+	}
+	if d.CountPendingAlerts() != 1 {
+		t.Fatalf("expected 1 pending alert, got %d", d.CountPendingAlerts())
+	}
+	if err := d.DeletePendingAlerts([]string{"a.example.com"}); err != nil || d.CountPendingAlerts() != 0 {
+		t.Fatalf("delete pending failed: %v count=%d", err, d.CountPendingAlerts())
+	}
+	if err := d.EnqueueOutbox("t", "c", "warning", "a.example.com", "boom"); err != nil {
+		t.Fatalf("EnqueueOutbox: %v", err)
+	}
+	due, err := d.ListDueOutbox(time.Now().UTC().Add(2*time.Minute), 10)
+	if err != nil || len(due) != 1 || due[0].Attempts != 1 {
+		t.Fatalf("unexpected outbox: %v err=%v", due, err)
+	}
+	if err := d.DeleteOutbox(due[0].ID); err != nil {
+		t.Fatalf("DeleteOutbox: %v", err)
+	}
+	if err := d.PruneOldData(30, 90); err != nil {
+		t.Fatalf("PruneOldData: %v", err)
+	}
+}

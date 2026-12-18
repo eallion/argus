@@ -1,3 +1,14 @@
+# 前端构建阶段：使用 Vite + React + Cloudflare Kumo 构建静态资源
+FROM node:22-alpine AS web-builder
+
+WORKDIR /src/frontend
+
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+
+COPY frontend/ ./
+RUN npm run build
+
 # 构建阶段：利用 BuildKit 原生平台执行交叉编译，大幅提升多架构构建速度
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
 
@@ -14,8 +25,9 @@ RUN apk add --no-cache git ca-certificates tzdata
 COPY go.mod go.sum ./
 RUN go mod download
 
-# 复制源码并进行跨架构静态编译 (禁用 CGO，剥离调试符号，注入构建版本号)
+# 复制源码并覆盖前端构建产物，进行跨架构静态编译 (禁用 CGO，剥离调试符号，注入构建版本号)
 COPY . .
+COPY --from=web-builder /src/web ./web
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags="-s -w -X 'main.Version=${APP_VERSION}'" -o argus .
 
@@ -46,6 +58,6 @@ EXPOSE 42905
 
 # 容器健康检查（利用 Alpine 自带轻量 wget 检测无需鉴权的探针）
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-  CMD wget --no-verbose --tries=1 --spider http://127.0.0.1:${PORT}/api/auth/status || exit 1
+  CMD wget --no-verbose --tries=1 --spider http://127.0.0.1:${PORT}/healthz || exit 1
 
 ENTRYPOINT ["/app/argus"]

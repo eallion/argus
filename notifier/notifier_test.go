@@ -232,3 +232,62 @@ func TestSendGenericPlusWebhook_PlainIncludesTitle(t *testing.T) {
 		t.Errorf("expected both title and message in generic+ body, got %q", rawBody)
 	}
 }
+
+func TestBuildShoutrrrBody_TitleRegressions(t *testing.T) {
+	for _, scheme := range []string{"googlechat", "rocketchat"} {
+		body, _ := buildShoutrrrBodyAndParams(scheme+"://example.com/hook", "标题", "正文")
+		if !strings.Contains(body, "标题") || !strings.Contains(body, "正文") {
+			t.Errorf("%s should keep title in body, got %q", scheme, body)
+		}
+	}
+}
+
+func TestSendPushplus_LocalhostCustomHost(t *testing.T) {
+	var gotToken string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&struct {
+			Token *string `json:"token"`
+		}{Token: &gotToken})
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":200,"msg":"ok"}`))
+	}))
+	defer server.Close()
+
+	u, _ := url.Parse(server.URL)
+	n := New(Config{})
+	testURL := "pushplus://localhost:" + u.Port() + "/custom_token?method=POST&channel=wechat"
+	if err := n.SendSingle(testURL, "标题", "正文"); err != nil {
+		t.Fatalf("SendSingle localhost pushplus failed: %v", err)
+	}
+	if gotToken != "custom_token" {
+		t.Errorf("expected token custom_token, got %q", gotToken)
+	}
+}
+
+func TestSend_PrependsPanelURLHeaderToAllChannels(t *testing.T) {
+	var body1, body2 string
+	makeServer := func(target *string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			*target = string(raw)
+			w.WriteHeader(http.StatusOK)
+		}))
+	}
+	s1 := makeServer(&body1)
+	defer s1.Close()
+	s2 := makeServer(&body2)
+	defer s2.Close()
+
+	n := New(Config{
+		PanelURL:     "https://argus.example.com",
+		ShoutrrrURLs: []string{"generic+" + s1.URL + "/a", "generic+" + s2.URL + "/b"},
+	})
+	if err := n.Send("告警标题", "告警正文"); err != nil {
+		t.Fatalf("Send failed: %v", err)
+	}
+	for i, body := range []string{body1, body2} {
+		if !strings.Contains(body, "https://argus.example.com") || !strings.Contains(body, "告警正文") {
+			t.Errorf("channel %d missing panel URL header or message: %q", i+1, body)
+		}
+	}
+}

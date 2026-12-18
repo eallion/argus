@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/containrrr/shoutrrr"
@@ -18,6 +19,7 @@ import (
 type Config struct {
 	ShoutrrrURLs []string      `yaml:"shoutrrr_urls"`
 	Apprise      AppriseConfig `yaml:"apprise"`
+	PanelURL     string        `yaml:"panel_url"`
 }
 
 type AppriseConfig struct {
@@ -147,7 +149,9 @@ func (n *Notifier) sendPushplus(rawURL, title, message string) error {
 	token := ""
 
 	cleanPath := strings.Trim(u.Path, "/")
-	if strings.Contains(u.Host, ".") {
+	// A non-empty path means the URL is pushplus://<host>/<token> (custom server).
+	// An empty path means pushplus://<token> (official server).
+	if cleanPath != "" && u.Host != "" {
 		apiHost = u.Host
 		token = cleanPath
 	} else if u.Host != "" {
@@ -346,7 +350,8 @@ func buildShoutrrrBodyAndParams(targetURL, title, message string) (string, types
 	q := u.Query()
 
 	switch {
-	case scheme == "smtp" || scheme == "smtps" || scheme == "mattermost":
+	case scheme == "smtp" || scheme == "smtps" || scheme == "mattermost" ||
+		scheme == "googlechat" || scheme == "rocketchat" || scheme == "logger":
 		return formatted, params
 	case scheme == "discord":
 		if strings.EqualFold(q.Get("json"), "yes") {
@@ -428,49 +433,71 @@ func (n *Notifier) SendSingle(rawURL, title, message string) error {
 	return nil
 }
 
-// Send broadcasts message to all configured notification providers
+// Send broadcasts message to all configured notification providers concurrently.
 func (n *Notifier) Send(title, message string) error {
-	var errMsgs []string
+	if panel := strings.TrimSpace(n.cfg.PanelURL); panel != "" {
+		message = fmt.Sprintf("监控面板: %s\n\n%s", panel, message)
+	}
 
-	// 1. Built-in: Shoutrrr / Native Gotify
+	var (
+		mu      sync.Mutex
+		errMsgs []string
+		wg      sync.WaitGroup
+	)
+	addErr := func(err error) {
+		mu.Lock()
+		errMsgs = append(errMsgs, err.Error())
+		mu.Unlock()
+	}
+
+	// 1. Built-in: Shoutrrr / Native Gotify / PushPlus
 	for _, rawURL := range n.cfg.ShoutrrrURLs {
 		trimmed := strings.TrimSpace(rawURL)
 		if trimmed == "" {
 			continue
 		}
-		if err := n.SendSingle(trimmed, title, message); err != nil {
-			log.Printf("[Notifier] Send error (%s): %v", trimmed, err)
-			errMsgs = append(errMsgs, err.Error())
-		}
+		wg.Add(1)
+		go func(u string) {
+			defer wg.Done()
+			if err := n.SendSingle(u, title, message); err != nil {
+				log.Printf("[Notifier] Send error (%s): %v", u, err)
+				addErr(err)
+			}
+		}(trimmed)
 	}
 
 	// 2. Optional extension: Apprise API
 	if n.cfg.Apprise.Enabled && n.cfg.Apprise.APIURL != "" && len(n.cfg.Apprise.URLs) > 0 {
-		payload := map[string]interface{}{
-			"urls":  n.cfg.Apprise.URLs,
-			"title": title,
-			"body":  message,
-			"type":  "warning",
-		}
-		data, err := json.Marshal(payload)
-		if err != nil {
-			errMsgs = append(errMsgs, fmt.Sprintf("apprise json marshal: %v", err))
-		} else {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			payload := map[string]interface{}{
+				"urls":  n.cfg.Apprise.URLs,
+				"title": title,
+				"body":  message,
+				"type":  "warning",
+			}
+			data, err := json.Marshal(payload)
+			if err != nil {
+				addErr(fmt.Errorf("apprise json marshal: %w", err))
+				return
+			}
 			resp, err := n.httpClient.Post(n.cfg.Apprise.APIURL, "application/json", bytes.NewBuffer(data))
 			if err != nil {
 				log.Printf("[Notifier] Apprise API request failed: %v", err)
-				errMsgs = append(errMsgs, fmt.Sprintf("apprise post: %v", err))
-			} else {
-				defer resp.Body.Close()
-				if resp.StatusCode >= 400 {
-					body, _ := io.ReadAll(resp.Body)
-					log.Printf("[Notifier] Apprise API error status %d: %s", resp.StatusCode, string(body))
-					errMsgs = append(errMsgs, fmt.Sprintf("apprise status %d", resp.StatusCode))
-				}
+				addErr(fmt.Errorf("apprise post: %w", err))
+				return
 			}
-		}
+			defer resp.Body.Close()
+			if resp.StatusCode >= 400 {
+				body, _ := io.ReadAll(resp.Body)
+				log.Printf("[Notifier] Apprise API error status %d: %s", resp.StatusCode, string(body))
+				addErr(fmt.Errorf("apprise status %d", resp.StatusCode))
+			}
+		}()
 	}
 
+	wg.Wait()
 	if len(errMsgs) > 0 {
 		return fmt.Errorf("%s", strings.Join(errMsgs, "; "))
 	}

@@ -1,0 +1,25 @@
+@source "../node_modules/@cloudflare/kumo/dist/**/*.{js,jsx,ts,tsx}";
+@source "./**/*.{ts,tsx}";
+@import "@cloudflare/kumo/styles/tailwind";
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+}
+
+@keyframes argus-row-flash {
+  0% {
+    background-color: var(--color-kumo-info-tint);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.argus-row-flash {
+  animation: argus-row-flash 1.8s ease-out;
+}

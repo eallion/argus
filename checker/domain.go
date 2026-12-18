@@ -1,12 +1,14 @@
 package checker
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -38,6 +40,33 @@ var expirationPrefixes = []string{
 	"expires:",
 }
 
+type domainCacheEntry struct {
+	result  DomainResult
+	expires time.Time
+}
+
+var (
+	domainCacheMu sync.RWMutex
+	domainCache   = make(map[string]domainCacheEntry)
+	rdapClient    = &http.Client{
+		Timeout: 15 * time.Second,
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			MaxIdleConns:          20,
+			IdleConnTimeout:       60 * time.Second,
+			TLSHandshakeTimeout:   5 * time.Second,
+			ResponseHeaderTimeout: 10 * time.Second,
+		},
+	}
+)
+
+// ClearDomainCache is used by tests to isolate cached results.
+func ClearDomainCache() {
+	domainCacheMu.Lock()
+	domainCache = make(map[string]domainCacheEntry)
+	domainCacheMu.Unlock()
+}
+
 // CheckDomain performs domain expiration checks via RDAP (RFC 7483/9083) with authoritative WHOIS fallback (RFC 3912).
 func CheckDomain(domain string, timeout time.Duration) DomainResult {
 	// Remove port if present
@@ -46,6 +75,33 @@ func CheckDomain(domain string, timeout time.Duration) DomainResult {
 	}
 	domain = strings.TrimSpace(strings.ToLower(domain))
 
+	// All subdomains share the registrable domain's expiration date. Cache by apex.
+	cacheKey := domain
+	if apex := GetApexDomain(domain); apex != "" {
+		cacheKey = strings.ToLower(apex)
+	}
+	now := time.Now()
+	domainCacheMu.RLock()
+	entry, ok := domainCache[cacheKey]
+	domainCacheMu.RUnlock()
+	if ok && now.Before(entry.expires) {
+		res := entry.result
+		res.Domain = domain
+		return res
+	}
+
+	res := checkDomainUncached(domain, timeout)
+	ttl := 12 * time.Hour
+	if res.Error != nil {
+		ttl = 10 * time.Minute
+	}
+	domainCacheMu.Lock()
+	domainCache[cacheKey] = domainCacheEntry{result: res, expires: now.Add(ttl)}
+	domainCacheMu.Unlock()
+	return res
+}
+
+func checkDomainUncached(domain string, timeout time.Duration) DomainResult {
 	// 1. .cn 系列域名 (CNNIC 未向 IANA 注册 RDAP 服务且无公开 RDAP 端点，直接通过权威 WHOIS 查询)
 	if isCNDomain(domain) {
 		return checkCNDomainWhois(domain, timeout)
@@ -214,9 +270,13 @@ func parseWhoisExpiration(raw string) (time.Time, error) {
 
 func checkRDAP(domain string, timeout time.Duration) DomainResult {
 	res := DomainResult{Domain: domain}
-	client := &http.Client{Timeout: timeout}
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
 	reqURL := fmt.Sprintf("https://rdap.org/domain/%s", domain)
-	req, err := http.NewRequest(http.MethodGet, reqURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		res.Error = err
 		return res
@@ -224,7 +284,7 @@ func checkRDAP(domain string, timeout time.Duration) DomainResult {
 	req.Header.Set("Accept", "application/rdap+json, application/json")
 	req.Header.Set("User-Agent", "Argus/1.0.0")
 
-	resp, err := client.Do(req)
+	resp, err := rdapClient.Do(req)
 	if err != nil {
 		res.Error = err
 		return res
@@ -236,7 +296,7 @@ func checkRDAP(domain string, timeout time.Duration) DomainResult {
 		return res
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		res.Error = err
 		return res

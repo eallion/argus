@@ -1,26 +1,52 @@
 package checker
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/miekg/dns"
+	"golang.org/x/crypto/ocsp"
 )
 
-// SSLCertInfo stores leaf X.509 metadata used for certificate inspection and shared-cert grouping
+// ChainCert stores metadata for one certificate in the negotiated chain.
+type ChainCert struct {
+	Subject     string    `json:"subject,omitempty"`
+	Issuer      string    `json:"issuer,omitempty"`
+	Fingerprint string    `json:"fingerprint,omitempty"`
+	NotBefore   time.Time `json:"not_before"`
+	NotAfter    time.Time `json:"not_after"`
+	IsCA        bool      `json:"is_ca,omitempty"`
+}
+
+// SSLCertInfo stores X.509 metadata used for certificate inspection and shared-cert grouping.
 type SSLCertInfo struct {
-	Fingerprint  string     `json:"fingerprint,omitempty"`
-	SerialNumber string     `json:"serial_number,omitempty"`
-	Subject      string     `json:"subject,omitempty"`
-	Issuer       string     `json:"issuer,omitempty"`
-	NotBefore    *time.Time `json:"not_before,omitempty"`
-	NotAfter     *time.Time `json:"not_after,omitempty"`
-	DNSNames     []string   `json:"dns_names,omitempty"`
+	Fingerprint  string      `json:"fingerprint,omitempty"`
+	SerialNumber string      `json:"serial_number,omitempty"`
+	Subject      string      `json:"subject,omitempty"`
+	Issuer       string      `json:"issuer,omitempty"`
+	NotBefore    *time.Time  `json:"not_before,omitempty"`
+	NotAfter     *time.Time  `json:"not_after,omitempty"`
+	DNSNames     []string    `json:"dns_names,omitempty"`
+	Chain        []ChainCert `json:"chain,omitempty"`
+	TLSVersion   string      `json:"tls_version,omitempty"`
+	CipherSuite  string      `json:"cipher_suite,omitempty"`
+	ALPN         string      `json:"alpn,omitempty"`
+	OCSPStatus   string      `json:"ocsp_status,omitempty"`
+	Revoked      bool        `json:"revoked,omitempty"`
+	HSTS         string      `json:"hsts,omitempty"`
+	CAA          []string    `json:"caa,omitempty"`
 }
 
 type SSLResult struct {
@@ -33,13 +59,21 @@ type SSLResult struct {
 	SerialNumber string
 	NotBefore    time.Time
 	DNSNames     []string
+	Chain        []ChainCert
+	TLSVersion   string
+	CipherSuite  string
+	ALPN         string
+	OCSPStatus   string
+	Revoked      bool
+	HSTS         string
+	CAA          []string
 	ExpiresAt    time.Time
 	DaysLeft     int
 	IsExpired    bool
 	Error        error
 }
 
-// ToCertInfo converts an SSLResult into an inspectable SSLCertInfo payload
+// ToCertInfo converts an SSLResult into an inspectable SSLCertInfo payload.
 func (r SSLResult) ToCertInfo() *SSLCertInfo {
 	if r.Fingerprint == "" && r.Subject == "" && len(r.DNSNames) == 0 {
 		return nil
@@ -50,6 +84,14 @@ func (r SSLResult) ToCertInfo() *SSLCertInfo {
 		Subject:      r.Subject,
 		Issuer:       r.Issuer,
 		DNSNames:     append([]string(nil), r.DNSNames...),
+		Chain:        append([]ChainCert(nil), r.Chain...),
+		TLSVersion:   r.TLSVersion,
+		CipherSuite:  r.CipherSuite,
+		ALPN:         r.ALPN,
+		OCSPStatus:   r.OCSPStatus,
+		Revoked:      r.Revoked,
+		HSTS:         r.HSTS,
+		CAA:          append([]string(nil), r.CAA...),
 	}
 	if !r.NotBefore.IsZero() {
 		nb := r.NotBefore
@@ -62,7 +104,7 @@ func (r SSLResult) ToCertInfo() *SSLCertInfo {
 	return info
 }
 
-// NodeResult stores inspection detail for each specific node in multi-host mode
+// NodeResult stores inspection detail for each specific node in multi-host mode.
 type NodeResult struct {
 	Type        string       `json:"type,omitempty"` // A, AAAA, CNAME
 	Node        string       `json:"node"`
@@ -83,7 +125,7 @@ type HostNodeConfig struct {
 	Alias   string `json:"alias,omitempty"`
 }
 
-// ParseHostsList parses multi-line text input or JSON array into node configs, extracting comments and record types
+// ParseHostsList parses multi-line text input or JSON array into node configs, extracting comments and record types.
 func ParseHostsList(raw string) []HostNodeConfig {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -157,8 +199,13 @@ func ParseHostsList(raw string) []HostNodeConfig {
 	return nodes
 }
 
-// CheckSSL dials the default host DNS resolution
+// CheckSSL dials the default host DNS resolution.
 func CheckSSL(target string, timeout time.Duration) SSLResult {
+	return CheckSSLContext(context.Background(), target, timeout)
+}
+
+// CheckSSLContext is CheckSSL with cancellation support.
+func CheckSSLContext(ctx context.Context, target string, timeout time.Duration) SSLResult {
 	host := target
 	port := "443"
 	if strings.Contains(target, ":") {
@@ -168,11 +215,16 @@ func CheckSSL(target string, timeout time.Duration) SSLResult {
 			port = p
 		}
 	}
-	return CheckSSLWithSNI(host, host, port, timeout)
+	return CheckSSLWithSNIContext(ctx, host, host, port, timeout)
 }
 
-// CheckSSLWithSNI dials connectAddr directly while presenting sniHost during TLS handshake
+// CheckSSLWithSNI dials connectAddr directly while presenting sniHost during TLS handshake.
 func CheckSSLWithSNI(sniHost, connectAddr, defaultPort string, timeout time.Duration) SSLResult {
+	return CheckSSLWithSNIContext(context.Background(), sniHost, connectAddr, defaultPort, timeout)
+}
+
+// CheckSSLWithSNIContext dials connectAddr directly while presenting sniHost during TLS handshake.
+func CheckSSLWithSNIContext(ctx context.Context, sniHost, connectAddr, defaultPort string, timeout time.Duration) SSLResult {
 	res := SSLResult{
 		Target: connectAddr,
 		Host:   sniHost,
@@ -190,24 +242,49 @@ func CheckSSLWithSNI(sniHost, connectAddr, defaultPort string, timeout time.Dura
 	}
 	res.Port = portToConnect
 
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
 	dialer := &net.Dialer{Timeout: timeout}
-	// InsecureSkipVerify allows completing handshake to retrieve peer certificates even if expired
+	// InsecureSkipVerify allows completing handshake to retrieve peer certificates even if expired.
 	tlsConfig := &tls.Config{
 		ServerName:         sniHost,
 		InsecureSkipVerify: true,
+		NextProtos:         []string{"h2", "http/1.1"},
 	}
 
-	conn, err := tls.DialWithDialer(dialer, "tcp", net.JoinHostPort(hostToConnect, portToConnect), tlsConfig)
+	rawConn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(hostToConnect, portToConnect))
 	if err != nil {
+		res.Error = err
+		return res
+	}
+	defer rawConn.Close()
+
+	_ = rawConn.SetDeadline(time.Now().Add(timeout))
+	conn := tls.Client(rawConn, tlsConfig)
+	if err := conn.HandshakeContext(ctx); err != nil {
 		res.Error = err
 		return res
 	}
 	defer conn.Close()
 
-	certs := conn.ConnectionState().PeerCertificates
+	state := conn.ConnectionState()
+	certs := state.PeerCertificates
 	if len(certs) == 0 {
 		res.Error = fmt.Errorf("no peer certificates presented")
 		return res
+	}
+
+	res.TLSVersion = tlsVersionName(state.Version)
+	res.CipherSuite = tls.CipherSuiteName(state.CipherSuite)
+	if state.NegotiatedProtocol != "" {
+		res.ALPN = state.NegotiatedProtocol
 	}
 
 	leaf := certs[0]
@@ -216,10 +293,7 @@ func CheckSSLWithSNI(sniHost, connectAddr, defaultPort string, timeout time.Dura
 	if leaf.SerialNumber != nil {
 		res.SerialNumber = strings.ToUpper(leaf.SerialNumber.Text(16))
 	}
-	res.Issuer = leaf.Issuer.CommonName
-	if res.Issuer == "" && len(leaf.Issuer.Organization) > 0 {
-		res.Issuer = leaf.Issuer.Organization[0]
-	}
+	res.Issuer = certIssuerName(leaf)
 	res.Subject = leaf.Subject.CommonName
 	seenSAN := make(map[string]struct{}, len(leaf.DNSNames))
 	for _, san := range leaf.DNSNames {
@@ -236,10 +310,38 @@ func CheckSSLWithSNI(sniHost, connectAddr, defaultPort string, timeout time.Dura
 		res.DNSNames = append(res.DNSNames, strings.ToLower(strings.TrimSpace(res.Subject)))
 	}
 	res.NotBefore = leaf.NotBefore
-	res.ExpiresAt = leaf.NotAfter
-	res.DaysLeft = int(time.Until(leaf.NotAfter).Hours() / 24)
-	if res.DaysLeft < 0 || time.Now().After(leaf.NotAfter) {
+
+	// Build chain metadata and determine the earliest expiry in the presented chain.
+	effectiveExpiry := leaf.NotAfter
+	for i, cert := range certs {
+		sum := sha256.Sum256(cert.Raw)
+		res.Chain = append(res.Chain, ChainCert{
+			Subject:     cert.Subject.CommonName,
+			Issuer:      certIssuerName(cert),
+			Fingerprint: hex.EncodeToString(sum[:]),
+			NotBefore:   cert.NotBefore,
+			NotAfter:    cert.NotAfter,
+			IsCA:        cert.IsCA,
+		})
+		if i > 0 && cert.NotAfter.Before(effectiveExpiry) {
+			effectiveExpiry = cert.NotAfter
+		}
+	}
+	res.ExpiresAt = effectiveExpiry
+	res.DaysLeft = int(time.Until(effectiveExpiry).Hours() / 24)
+	if res.DaysLeft < 0 || time.Now().After(effectiveExpiry) {
 		res.IsExpired = true
+	}
+
+	// Revocation status (best effort; never fails the certificate check).
+	issuer := leaf
+	if len(certs) > 1 {
+		issuer = certs[1]
+	}
+	res.OCSPStatus, res.Revoked = checkOCSPStatus(ctx, leaf, issuer, state.OCSPResponse)
+	if res.Revoked {
+		res.Error = fmt.Errorf("证书已被吊销 (OCSP revoked)")
+		return res
 	}
 
 	// 1. 优先严格校验主机名与 SNI 匹配性 (RFC 6125)
@@ -266,4 +368,171 @@ func CheckSSLWithSNI(sniHost, connectAddr, defaultPort string, timeout time.Dura
 	}
 
 	return res
+}
+
+// CheckHSTS performs a best-effort HTTPS request and extracts the HSTS header.
+func CheckHSTS(ctx context.Context, host, port string, timeout time.Duration) string {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if timeout <= 0 || timeout > 3*time.Second {
+		timeout = 3 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	transport := &http.Transport{
+		TLSClientConfig:   &tls.Config{InsecureSkipVerify: true, ServerName: host},
+		DisableKeepAlives: true,
+	}
+	client := &http.Client{Transport: transport, Timeout: timeout}
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, fmt.Sprintf("https://%s/", net.JoinHostPort(host, port)), nil)
+	if err != nil {
+		return ""
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
+	transport.CloseIdleConnections()
+	return strings.TrimSpace(resp.Header.Get("Strict-Transport-Security"))
+}
+
+func certIssuerName(cert *x509.Certificate) string {
+	if cert.Issuer.CommonName != "" {
+		return cert.Issuer.CommonName
+	}
+	if len(cert.Issuer.Organization) > 0 {
+		return cert.Issuer.Organization[0]
+	}
+	return ""
+}
+
+func tlsVersionName(v uint16) string {
+	switch v {
+	case tls.VersionTLS10:
+		return "TLS 1.0"
+	case tls.VersionTLS11:
+		return "TLS 1.1"
+	case tls.VersionTLS12:
+		return "TLS 1.2"
+	case tls.VersionTLS13:
+		return "TLS 1.3"
+	default:
+		return fmt.Sprintf("0x%04x", v)
+	}
+}
+
+func checkOCSPStatus(ctx context.Context, leaf, issuer *x509.Certificate, stapled []byte) (string, bool) {
+	parse := func(raw []byte, source string) (string, bool) {
+		resp, err := ocsp.ParseResponseForCert(raw, leaf, issuer)
+		if err != nil {
+			return source + "-parse-error", false
+		}
+		switch resp.Status {
+		case ocsp.Good:
+			return source + "-good", false
+		case ocsp.Revoked:
+			return source + "-revoked", true
+		default:
+			return source + "-unknown", false
+		}
+	}
+	if len(stapled) > 0 {
+		return parse(stapled, "stapled")
+	}
+	if len(leaf.OCSPServer) == 0 || issuer == nil {
+		return "unavailable", false
+	}
+	reqBody, err := ocsp.CreateRequest(leaf, issuer, nil)
+	if err != nil {
+		return "request-error", false
+	}
+	ocspCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	httpReq, err := http.NewRequestWithContext(ocspCtx, http.MethodPost, strings.TrimSpace(leaf.OCSPServer[0]), bytes.NewReader(reqBody))
+	if err != nil {
+		return "request-error", false
+	}
+	httpReq.Header.Set("Content-Type", "application/ocsp-request")
+	httpReq.Header.Set("Accept", "application/ocsp-response")
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return "fetch-error", false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "fetch-error", false
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "fetch-error", false
+	}
+	return parse(body, "active")
+}
+
+type caaCacheEntry struct {
+	records []string
+	expires time.Time
+}
+
+var caaCache sync.Map
+
+// LookupCAA queries CAA records for host, walking up parent labels per RFC 8659.
+func LookupCAA(ctx context.Context, host string) []string {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if host == "" || net.ParseIP(host) != nil {
+		return nil
+	}
+	if v, ok := caaCache.Load(host); ok {
+		if e, ok := v.(caaCacheEntry); ok && time.Now().Before(e.expires) {
+			return append([]string(nil), e.records...)
+		}
+	}
+	result := lookupCAAUncached(ctx, host)
+	caaCache.Store(host, caaCacheEntry{records: append([]string(nil), result...), expires: time.Now().Add(time.Hour)})
+	return result
+}
+
+func lookupCAAUncached(ctx context.Context, host string) []string {
+	cfg, err := dns.ClientConfigFromFile("/etc/resolv.conf")
+	if err != nil || len(cfg.Servers) == 0 {
+		return nil
+	}
+	server := net.JoinHostPort(cfg.Servers[0], cfg.Port)
+	client := &dns.Client{Timeout: 1500 * time.Millisecond}
+	name := host
+	for strings.Contains(name, ".") {
+		qctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		m := new(dns.Msg)
+		m.SetQuestion(dns.Fqdn(name), dns.TypeCAA)
+		resp, _, err := client.ExchangeContext(qctx, m, server)
+		cancel()
+		if err == nil && resp != nil && resp.Rcode == dns.RcodeSuccess {
+			var out []string
+			for _, rr := range resp.Answer {
+				if caa, ok := rr.(*dns.CAA); ok {
+					out = append(out, fmt.Sprintf("%d %s \"%s\"", caa.Flag, caa.Tag, caa.Value))
+				}
+			}
+			if len(out) > 0 {
+				return out
+			}
+		}
+		idx := strings.Index(name, ".")
+		if idx < 0 {
+			break
+		}
+		parent := name[idx+1:]
+		if !strings.Contains(parent, ".") {
+			break
+		}
+		name = parent
+	}
+	return nil
 }

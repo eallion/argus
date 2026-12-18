@@ -145,3 +145,20 @@ func TestCheckSSLWithSNI_ExtractsFingerprintAndSharedSANs(t *testing.T) {
 		t.Errorf("unexpected ToCertInfo result: %+v", info)
 	}
 }
+
+func TestCheckSSLWithSNI_ChainAndTLSMetadata(t *testing.T) {
+	addr, stop := startTestTLSServer(t, []string{"meta.example.com"}, "meta.example.com")
+	defer stop()
+	host, port, _ := net.SplitHostPort(addr)
+	res := CheckSSLWithSNI("meta.example.com", host, port, 5*time.Second)
+	if len(res.Chain) == 0 {
+		t.Fatalf("expected chain metadata, got empty")
+	}
+	if res.TLSVersion == "" || res.CipherSuite == "" {
+		t.Errorf("expected TLS metadata, got version=%q cipher=%q", res.TLSVersion, res.CipherSuite)
+	}
+	info := res.ToCertInfo()
+	if info == nil || len(info.Chain) != len(res.Chain) || info.TLSVersion != res.TLSVersion {
+		t.Errorf("ToCertInfo missing new metadata: %+v", info)
+	}
+}

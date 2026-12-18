@@ -31,7 +31,7 @@ import (
 type Server struct {
 	db                 *db.DB
 	version            string
-	notifierFunc       func() *notifier.Notifier
+	notifierFunc       func(panelURL string) *notifier.Notifier
 	triggerCheck       func()
 	checkSingle        func(dom *db.Domain) (*db.Domain, error)
 	passkeyMgr         *auth.PasskeyManager
@@ -39,12 +39,16 @@ type Server struct {
 	mux                *http.ServeMux
 	flushAggregated    func() (int, error)
 	getAggregatedCount func() int
+	metricsProvider    func() string
+	eventHub           *EventHub
+	authLimiter        *rateLimiter
+	onConfigChanged    func()
 }
 
 func NewServer(
 	database *db.DB,
 	appVersion string,
-	notifierGetter func() *notifier.Notifier,
+	notifierGetter func(panelURL string) *notifier.Notifier,
 	triggerCheckAll func(),
 	checkSingleDomain func(dom *db.Domain) (*db.Domain, error),
 	assetsFS fs.FS,
@@ -65,6 +69,7 @@ func NewServer(
 		mux:                http.NewServeMux(),
 		flushAggregated:    flushAggregated,
 		getAggregatedCount: getAggregatedCount,
+		authLimiter:        newRateLimiter(20, time.Minute),
 	}
 
 	// 存量域名首版迁移：将已有根域名与 www 域名默认标记为置顶（仅执行一次，之后用户可自由取消置顶）
@@ -84,20 +89,41 @@ func NewServer(
 }
 
 func (s *Server) Handler() http.Handler {
-	return s.mux
+	return s.auditMiddleware(s.mux)
+}
+
+// SetMetricsProvider injects the runtime Prometheus text provider.
+func (s *Server) SetMetricsProvider(fn func() string) { s.metricsProvider = fn }
+
+// SetEventHub injects the SSE hub.
+func (s *Server) SetEventHub(hub *EventHub) { s.eventHub = hub }
+
+// SetOnConfigChanged registers a callback fired after config/domain mutations.
+func (s *Server) SetOnConfigChanged(fn func()) { s.onConfigChanged = fn }
+
+func (s *Server) configChanged() {
+	if s.onConfigChanged != nil {
+		s.onConfigChanged()
+	}
 }
 
 func (s *Server) routes() {
 	// Public auth routes
 	s.mux.HandleFunc("GET /api/auth/status", s.handleAuthStatus)
-	s.mux.HandleFunc("POST /api/auth/setup", s.handleSetup)
-	s.mux.HandleFunc("POST /api/auth/login", s.handleLogin)
+	s.mux.HandleFunc("POST /api/auth/setup", s.rateLimit(s.handleSetup))
+	s.mux.HandleFunc("POST /api/auth/login", s.rateLimit(s.handleLogin))
 	s.mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
-	s.mux.HandleFunc("POST /api/auth/2fa/verify", s.handle2FAVerify)
+	s.mux.HandleFunc("POST /api/auth/2fa/verify", s.rateLimit(s.handle2FAVerify))
 
 	// Passkey public login ceremony
-	s.mux.HandleFunc("POST /api/auth/passkey/login/start", s.handlePasskeyLoginStart)
-	s.mux.HandleFunc("POST /api/auth/passkey/login/finish", s.handlePasskeyLoginFinish)
+	s.mux.HandleFunc("POST /api/auth/passkey/login/start", s.rateLimit(s.handlePasskeyLoginStart))
+	s.mux.HandleFunc("POST /api/auth/passkey/login/finish", s.rateLimit(s.handlePasskeyLoginFinish))
+
+	// Public monitoring endpoints
+	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
+	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
+	s.mux.HandleFunc("GET /metrics", s.handleMetrics)
+	s.mux.HandleFunc("GET /api/v1/status", s.tokenOrSessionAuth(s.handleStatusV1))
 
 	// Protected routes
 	s.mux.HandleFunc("PUT /api/auth/password", s.authMiddleware(s.handleUpdatePassword))
@@ -149,6 +175,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/notifications/{id}", s.authMiddleware(s.handleDeleteNotification))
 	s.mux.HandleFunc("DELETE /api/notifications", s.authMiddleware(s.handleClearNotifications))
 	s.mux.HandleFunc("POST /api/notifications/flush-batch", s.authMiddleware(s.handleFlushBatchNotifications))
+	s.mux.HandleFunc("GET /api/history", s.authMiddleware(s.handleGetHistory))
+	s.mux.HandleFunc("GET /api/events", s.authMiddleware(s.handleEvents))
 
 	// Embedded Static Assets & SPA fallback
 	fileServer := http.FileServer(http.FS(s.assets))
@@ -295,21 +323,20 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	icp := s.db.GetSetting("icp", "")
 	mps := s.db.GetSetting("mps", "")
 	defaultTheme := s.db.GetSetting("default_theme", "auto")
-
 	_ = user
 
 	jsonResponse(w, http.StatusOK, map[string]interface{}{
-		"has_admin":         hasAdmin,
-		"is_authenticated":  isAuthenticated,
-		"username":          username,
-		"totp_enabled":      totpEnabled,
-		"has_passkeys":      hasPasskeys,
-		"turnstile_enabled": turnstileEnabled,
+		"has_admin":          hasAdmin,
+		"is_authenticated":   isAuthenticated,
+		"username":           username,
+		"totp_enabled":       totpEnabled,
+		"has_passkeys":       hasPasskeys,
+		"turnstile_enabled":  turnstileEnabled,
 		"turnstile_site_key": turnstileSiteKey,
-		"turnstile_passed":  turnstilePassed,
-		"icp":               icp,
-		"mps":               mps,
-		"default_theme":     defaultTheme,
+		"turnstile_passed":   turnstilePassed,
+		"icp":                icp,
+		"mps":                mps,
+		"default_theme":      defaultTheme,
 	})
 }
 
@@ -587,7 +614,7 @@ func (s *Server) handle2FASetup(w http.ResponseWriter, r *http.Request) {
 
 	otpUri := auth.GetTOTPUri(user.Username, secret)
 	jsonResponse(w, http.StatusOK, map[string]string{
-		"secret":     secret,
+		"secret":      secret,
 		"otpauth_uri": otpUri,
 	})
 }
@@ -915,7 +942,55 @@ func (s *Server) handleGetDomains(w http.ResponseWriter, r *http.Request) {
 		return domains[i].ID < domains[j].ID
 	})
 
-	jsonResponse(w, http.StatusOK, domains)
+	q := r.URL.Query()
+	if q.Get("page") == "" {
+		jsonResponse(w, http.StatusOK, domains)
+		return
+	}
+	page, _ := strconv.Atoi(q.Get("page"))
+	if page < 1 {
+		page = 1
+	}
+	pageSize, _ := strconv.Atoi(q.Get("page_size"))
+	if pageSize <= 0 {
+		pageSize = 50
+	}
+	if pageSize > 200 {
+		pageSize = 200
+	}
+	search := strings.ToLower(strings.TrimSpace(q.Get("search")))
+	status := strings.ToLower(strings.TrimSpace(q.Get("status")))
+	apex := strings.ToLower(strings.TrimRight(strings.TrimSpace(q.Get("apex")), "."))
+	filtered := make([]db.Domain, 0, len(domains))
+	for _, d := range domains {
+		if search != "" && !strings.Contains(strings.ToLower(d.Host), search) {
+			continue
+		}
+		if status != "" && status != "all" {
+			if strings.ToLower(d.SSLStatus) != status && strings.ToLower(d.DomainStatus) != status {
+				continue
+			}
+		}
+		if apex != "" && strings.ToLower(checker.GetApexDomain(d.Host)) != apex {
+			continue
+		}
+		filtered = append(filtered, d)
+	}
+	total := len(filtered)
+	start := (page - 1) * pageSize
+	if start > total {
+		start = total
+	}
+	end := start + pageSize
+	if end > total {
+		end = total
+	}
+	jsonResponse(w, http.StatusOK, map[string]interface{}{
+		"domains":   filtered[start:end],
+		"total":     total,
+		"page":      page,
+		"page_size": pageSize,
+	})
 }
 
 func (s *Server) handleAddDomain(w http.ResponseWriter, r *http.Request) {
@@ -973,6 +1048,7 @@ func (s *Server) handleAddDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.configChanged()
 	go func(d *db.Domain) {
 		if s.checkSingle != nil {
 			_, _ = s.checkSingle(d)
@@ -1073,6 +1149,7 @@ func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.configChanged()
 	go func(d *db.Domain) {
 		if s.checkSingle != nil {
 			_, _ = s.checkSingle(d)
@@ -1114,6 +1191,7 @@ func (s *Server) handleDeleteDomain(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusInternalServerError, "删除失败: "+err.Error())
 		return
 	}
+	s.configChanged()
 
 	jsonResponse(w, http.StatusOK, map[string]bool{"success": true})
 }
@@ -1199,6 +1277,20 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	icp := s.db.GetSetting("icp", "")
 	mps := s.db.GetSetting("mps", "")
 	defaultTheme := s.db.GetSetting("default_theme", "auto")
+	panelURL := s.db.GetSetting("panel_url", "")
+	historyRetention := 30
+	if v, err := strconv.Atoi(s.db.GetSetting("history_retention_days", "30")); err == nil && v > 0 {
+		historyRetention = v
+	}
+	notificationRetention := 90
+	if v, err := strconv.Atoi(s.db.GetSetting("notification_retention_days", "90")); err == nil && v > 0 {
+		notificationRetention = v
+	}
+	autoMultiIP := s.db.GetSetting("auto_multi_ip", "false") == "true"
+	sslHTTPProbe := s.db.GetSetting("ssl_http_probe", "false") == "true"
+	maintenanceStart := s.db.GetSetting("maintenance_start", "")
+	maintenanceEnd := s.db.GetSetting("maintenance_end", "")
+	apiToken := s.db.GetSetting("api_token", "")
 
 	settings := map[string]interface{}{
 		"version":                     s.version,
@@ -1224,6 +1316,14 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		"icp":                         icp,
 		"mps":                         mps,
 		"default_theme":               defaultTheme,
+		"panel_url":                   panelURL,
+		"history_retention_days":      historyRetention,
+		"notification_retention_days": notificationRetention,
+		"auto_multi_ip":               autoMultiIP,
+		"ssl_http_probe":              sslHTTPProbe,
+		"maintenance_start":           maintenanceStart,
+		"maintenance_end":             maintenanceEnd,
+		"api_token":                   apiToken,
 	}
 	jsonResponse(w, http.StatusOK, settings)
 }
@@ -1248,6 +1348,14 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		ICP                       string   `json:"icp"`
 		MPS                       string   `json:"mps"`
 		DefaultTheme              string   `json:"default_theme"`
+		PanelURL                  *string  `json:"panel_url"`
+		HistoryRetentionDays      *int     `json:"history_retention_days"`
+		NotificationRetentionDays *int     `json:"notification_retention_days"`
+		AutoMultiIP               *bool    `json:"auto_multi_ip"`
+		SSLHTTPProbe              *bool    `json:"ssl_http_probe"`
+		MaintenanceStart          *string  `json:"maintenance_start"`
+		MaintenanceEnd            *string  `json:"maintenance_end"`
+		APIToken                  *string  `json:"api_token"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		jsonError(w, http.StatusBadRequest, "请求参数解析错误")
@@ -1329,7 +1437,67 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if req.DefaultTheme != "" {
 		_ = s.db.SetSetting("default_theme", strings.TrimSpace(req.DefaultTheme))
 	}
+	if req.PanelURL != nil {
+		panelURL := strings.TrimSpace(*req.PanelURL)
+		if panelURL != "" {
+			if !strings.HasPrefix(panelURL, "http://") && !strings.HasPrefix(panelURL, "https://") {
+				jsonError(w, http.StatusBadRequest, "面板公网地址必须以 http:// 或 https:// 开头")
+				return
+			}
+			panelURL = strings.TrimRight(panelURL, "/")
+		}
+		_ = s.db.SetSetting("panel_url", panelURL)
+	}
+	if req.HistoryRetentionDays != nil && *req.HistoryRetentionDays > 0 {
+		_ = s.db.SetSetting("history_retention_days", strconv.Itoa(*req.HistoryRetentionDays))
+	}
+	if req.NotificationRetentionDays != nil && *req.NotificationRetentionDays > 0 {
+		_ = s.db.SetSetting("notification_retention_days", strconv.Itoa(*req.NotificationRetentionDays))
+	}
+	if req.AutoMultiIP != nil {
+		_ = s.db.SetSetting("auto_multi_ip", strconv.FormatBool(*req.AutoMultiIP))
+	}
+	if req.SSLHTTPProbe != nil {
+		_ = s.db.SetSetting("ssl_http_probe", strconv.FormatBool(*req.SSLHTTPProbe))
+	}
+	if req.MaintenanceStart != nil || req.MaintenanceEnd != nil {
+		start := strings.TrimSpace(s.db.GetSetting("maintenance_start", ""))
+		end := strings.TrimSpace(s.db.GetSetting("maintenance_end", ""))
+		if req.MaintenanceStart != nil {
+			start = strings.TrimSpace(*req.MaintenanceStart)
+		}
+		if req.MaintenanceEnd != nil {
+			end = strings.TrimSpace(*req.MaintenanceEnd)
+		}
+		var startTime, endTime time.Time
+		if start != "" {
+			var err error
+			startTime, err = time.Parse(time.RFC3339, start)
+			if err != nil {
+				jsonError(w, http.StatusBadRequest, "维护窗口开始时间格式无效，需要 RFC3339")
+				return
+			}
+		}
+		if end != "" {
+			var err error
+			endTime, err = time.Parse(time.RFC3339, end)
+			if err != nil {
+				jsonError(w, http.StatusBadRequest, "维护窗口结束时间格式无效，需要 RFC3339")
+				return
+			}
+		}
+		if start != "" && end != "" && !endTime.After(startTime) {
+			jsonError(w, http.StatusBadRequest, "维护窗口结束时间必须晚于开始时间")
+			return
+		}
+		_ = s.db.SetSetting("maintenance_start", start)
+		_ = s.db.SetSetting("maintenance_end", end)
+	}
+	if req.APIToken != nil {
+		_ = s.db.SetSetting("api_token", strings.TrimSpace(*req.APIToken))
+	}
 
+	s.configChanged()
 	jsonResponse(w, http.StatusOK, map[string]bool{"success": true})
 }
 
@@ -1338,7 +1506,8 @@ type TestNotificationRequest struct {
 }
 
 func (s *Server) handleTestNotification(w http.ResponseWriter, r *http.Request) {
-	n := s.notifierFunc()
+	panelURL := ResolvePanelURL(s.db.GetSetting("panel_url", ""), r)
+	n := s.notifierFunc(panelURL)
 	if n == nil {
 		jsonError(w, http.StatusInternalServerError, "通知组件未就绪")
 		return
@@ -1356,7 +1525,11 @@ func (s *Server) handleTestNotification(w http.ResponseWriter, r *http.Request) 
 
 	singleURL := strings.TrimSpace(req.URL)
 	if singleURL != "" {
-		if err := n.SendSingle(singleURL, title, body); err != nil {
+		singleBody := body
+		if panelURL != "" {
+			singleBody = fmt.Sprintf("监控面板: %s\n\n%s", panelURL, body)
+		}
+		if err := n.SendSingle(singleURL, title, singleBody); err != nil {
 			jsonError(w, http.StatusInternalServerError, fmt.Sprintf("测试发送失败: %v", err))
 			return
 		}
@@ -1589,6 +1762,7 @@ func (s *Server) handleBatchImportDomains(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	s.configChanged()
 	// Trigger async check for newly added domains
 	if len(res.NewIDs) > 0 {
 		go func(ids []int64) {
@@ -1771,18 +1945,25 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 	// 2. Restore settings
 	if req.RestoreSettings && len(req.Data.Settings) > 0 {
 		allowedKeys := map[string]bool{
-			"interval":             true,
-			"threshold_days":       true,
-			"alert_thresholds":     true,
-			"alert_rule_mode":      true,
-			"timeout":              true,
-			"shoutrrr_urls":        true,
-			"apprise_enabled":      true,
-			"apprise_api_url":      true,
-			"apprise_urls":         true,
-			"turnstile_enabled":    true,
-			"turnstile_site_key":   true,
-			"turnstile_secret_key": true,
+			"interval":                    true,
+			"threshold_days":              true,
+			"alert_thresholds":            true,
+			"alert_rule_mode":             true,
+			"timeout":                     true,
+			"shoutrrr_urls":               true,
+			"apprise_enabled":             true,
+			"apprise_api_url":             true,
+			"apprise_urls":                true,
+			"turnstile_enabled":           true,
+			"turnstile_site_key":          true,
+			"turnstile_secret_key":        true,
+			"panel_url":                   true,
+			"history_retention_days":      true,
+			"notification_retention_days": true,
+			"auto_multi_ip":               true,
+			"ssl_http_probe":              true,
+			"maintenance_start":           true,
+			"maintenance_end":             true,
 		}
 		for k, v := range req.Data.Settings {
 			if allowedKeys[k] {
@@ -1792,6 +1973,7 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	s.configChanged()
 	jsonResponse(w, http.StatusOK, map[string]interface{}{
 		"domains_added":     addedDomains,
 		"domains_skipped":   skippedDomains,
@@ -1968,6 +2150,7 @@ func (s *Server) handleSaveDNSSyncConfig(w http.ResponseWriter, r *http.Request)
 		jsonError(w, http.StatusInternalServerError, "保存同步规则失败: "+err.Error())
 		return
 	}
+	s.configChanged()
 
 	jsonResponse(w, http.StatusOK, map[string]interface{}{
 		"success": true,
@@ -2001,6 +2184,7 @@ func (s *Server) handleSetApexSchedule(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusInternalServerError, "保存主域名巡检计划失败: "+err.Error())
 		return
 	}
+	s.configChanged()
 	jsonResponse(w, http.StatusOK, map[string]interface{}{
 		"success": true,
 		"message": "已更新主域名巡检计划",
@@ -2039,6 +2223,7 @@ func (s *Server) handleDeleteDNSSyncConfig(w http.ResponseWriter, r *http.Reques
 		jsonError(w, http.StatusInternalServerError, "删除失败: "+err.Error())
 		return
 	}
+	s.configChanged()
 
 	jsonResponse(w, http.StatusOK, map[string]bool{"success": true})
 }
@@ -2543,6 +2728,3 @@ func (s *Server) RunApexCheckAndSync(apex string) (*ApexCheckResult, error) {
 	}
 	return result, nil
 }
-
-
-

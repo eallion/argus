@@ -5,6 +5,7 @@ go 1.24
 require (
 	github.com/containrrr/shoutrrr v0.8.0
 	github.com/go-webauthn/webauthn v0.12.2
+	github.com/miekg/dns v1.1.62
 	golang.org/x/crypto v0.36.0
 	modernc.org/sqlite v1.34.4
 )
@@ -24,7 +25,11 @@ require (
 	github.com/ncruces/go-strftime v0.1.9 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/x448/float16 v0.8.4 // indirect
+	golang.org/x/mod v0.18.0 // indirect
+	golang.org/x/net v0.27.0 // indirect
+	golang.org/x/sync v0.7.0 // indirect
 	golang.org/x/sys v0.31.0 // indirect
+	golang.org/x/tools v0.22.0 // indirect
 	modernc.org/gc/v3 v3.0.0-20240107210532-573471604cb6 // indirect
 	modernc.org/libc v1.55.3 // indirect
 	modernc.org/mathutil v1.6.0 // indirect

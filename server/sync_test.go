@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"argus/db"
@@ -50,8 +51,11 @@ func TestExecuteDNSSync_DeleteSubdomains(t *testing.T) {
 	})
 
 	var checkedDomains []string
+	var checkedMu sync.Mutex
 	checkSingle := func(dom *db.Domain) (*db.Domain, error) {
+		checkedMu.Lock()
 		checkedDomains = append(checkedDomains, dom.Host)
+		checkedMu.Unlock()
 		return dom, nil
 	}
 

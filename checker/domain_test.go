@@ -117,4 +117,3 @@ func TestEvaluateDomainStatus(t *testing.T) {
 		t.Errorf("expected expired, got status=%s", status)
 	}
 }
-

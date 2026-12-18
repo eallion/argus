@@ -33,22 +33,28 @@ type PasskeyRecord struct {
 }
 
 type Domain struct {
-	ID              int64      `json:"id"`
-	Host            string     `json:"host"`
-	Port            string     `json:"port"`
-	CheckSSL        bool       `json:"check_ssl"`
-	CheckDomain     bool       `json:"check_domain"`
-	MultiHost       bool       `json:"multi_host"`
-	HostsList       string     `json:"hosts_list"`
-	SSLDetails         string     `json:"ssl_details"`
-	SSLCertFingerprint string     `json:"ssl_cert_fingerprint"`
-	SSLCertInfo        string     `json:"ssl_cert_info"`
-	SSLDaysLeft        int        `json:"ssl_days_left"`
-	SSLExpiresAt    *time.Time `json:"ssl_expires_at"`
-	SSLIssuer       string     `json:"ssl_issuer"`
-	SSLStatus       string     `json:"ssl_status"` // "healthy", "warning", "critical", "expired", "error", "pending"
-	SSLError        string     `json:"ssl_error"`
-	DomainDaysLeft  int        `json:"domain_days_left"`
+	ID                  int64      `json:"id"`
+	Host                string     `json:"host"`
+	Port                string     `json:"port"`
+	CheckSSL            bool       `json:"check_ssl"`
+	CheckDomain         bool       `json:"check_domain"`
+	MultiHost           bool       `json:"multi_host"`
+	HostsList           string     `json:"hosts_list"`
+	SSLDetails          string     `json:"ssl_details"`
+	SSLCertFingerprint  string     `json:"ssl_cert_fingerprint"`
+	SSLCertInfo         string     `json:"ssl_cert_info"`
+	SSLCertChanged      bool       `json:"ssl_cert_changed"`
+	SSLCertChangedAt    *time.Time `json:"ssl_cert_changed_at"`
+	SSLPrevFingerprint  string     `json:"ssl_prev_fingerprint"`
+	SSLPrevIssuer       string     `json:"ssl_prev_issuer"`
+	SSLPrevSerial       string     `json:"ssl_prev_serial"`
+	LastAlertCertFP     string     `json:"-"`
+	SSLDaysLeft         int        `json:"ssl_days_left"`
+	SSLExpiresAt        *time.Time `json:"ssl_expires_at"`
+	SSLIssuer           string     `json:"ssl_issuer"`
+	SSLStatus           string     `json:"ssl_status"` // "healthy", "warning", "critical", "expired", "error", "pending"
+	SSLError            string     `json:"ssl_error"`
+	DomainDaysLeft      int        `json:"domain_days_left"`
 	DomainExpiresAt     *time.Time `json:"domain_expires_at"`
 	DomainStatus        string     `json:"domain_status"` // "healthy", "warning", "critical", "expired", "error", "skipped", "pending"
 	DomainError         string     `json:"domain_error"`
@@ -82,14 +88,14 @@ type DNSSyncConfig struct {
 	ProviderID     int64      `json:"provider_id"`
 	ProviderType   string     `json:"provider_type,omitempty"`
 	ProviderName   string     `json:"provider_name,omitempty"`
-	Domain         string     `json:"domain"`          // e.g. "example.com"
-	ZoneID         string     `json:"zone_id"`         // Optional Zone ID
-	Blacklist      []string   `json:"blacklist"`       // Subdomain blacklist rules
-	AutoSync       bool       `json:"auto_sync"`       // Whether to auto sync in background
-	CheckDomain    bool       `json:"check_domain"`    // Whether imported domains check RDAP
-	DefaultPort    string     `json:"default_port"`    // Default 443
-	IsDisabled     bool       `json:"is_disabled"`     // Whether API mode is disabled
-	CronSpec       string     `json:"cron_spec"`       // Scheduled check cron or duration
+	Domain         string     `json:"domain"`       // e.g. "example.com"
+	ZoneID         string     `json:"zone_id"`      // Optional Zone ID
+	Blacklist      []string   `json:"blacklist"`    // Subdomain blacklist rules
+	AutoSync       bool       `json:"auto_sync"`    // Whether to auto sync in background
+	CheckDomain    bool       `json:"check_domain"` // Whether imported domains check RDAP
+	DefaultPort    string     `json:"default_port"` // Default 443
+	IsDisabled     bool       `json:"is_disabled"`  // Whether API mode is disabled
+	CronSpec       string     `json:"cron_spec"`    // Scheduled check cron or duration
 	LastSyncAt     *time.Time `json:"last_sync_at"`
 	LastSyncStatus string     `json:"last_sync_status"`
 	CreatedAt      time.Time  `json:"created_at"`
@@ -97,12 +103,12 @@ type DNSSyncConfig struct {
 }
 
 type Settings struct {
-	Interval           string   `json:"interval"`           // e.g. "12h"
-	ThresholdDays      int      `json:"threshold_days"`     // e.g. 15 (fallback)
-	AlertThresholds    string   `json:"alert_thresholds"`   // e.g. "30,15,10,7,5,3,1"
-	AlertRuleMode      string   `json:"alert_rule_mode"`    // "tier_once" or "daily"
-	Timeout            string   `json:"timeout"`            // e.g. "10s"
-	ShoutrrrURLs       []string `json:"shoutrrr_urls"`      // URLs list
+	Interval           string   `json:"interval"`         // e.g. "12h"
+	ThresholdDays      int      `json:"threshold_days"`   // e.g. 15 (fallback)
+	AlertThresholds    string   `json:"alert_thresholds"` // e.g. "30,15,10,7,5,3,1"
+	AlertRuleMode      string   `json:"alert_rule_mode"`  // "tier_once" or "daily"
+	Timeout            string   `json:"timeout"`          // e.g. "10s"
+	ShoutrrrURLs       []string `json:"shoutrrr_urls"`    // URLs list
 	AppriseEnabled     bool     `json:"apprise_enabled"`
 	AppriseAPIURL      string   `json:"apprise_api_url"`
 	AppriseURLs        []string `json:"apprise_urls"`
@@ -121,10 +127,12 @@ func InitDB(dbPath string) (*DB, error) {
 		return nil, fmt.Errorf("failed to create db directory: %w", err)
 	}
 
-	db, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)")
 	if err != nil {
 		return nil, fmt.Errorf("failed to open sqlite database: %w", err)
 	}
+	// Serialize writers on a single connection to avoid SQLITE_BUSY under concurrent checks.
+	db.SetMaxOpenConns(1)
 
 	d := &DB{db: db}
 	if err := d.migrate(); err != nil {
@@ -179,6 +187,12 @@ func (d *DB) migrate() error {
 		ssl_details TEXT NOT NULL DEFAULT '',
 		ssl_cert_fingerprint TEXT NOT NULL DEFAULT '',
 		ssl_cert_info TEXT NOT NULL DEFAULT '',
+		ssl_cert_changed INTEGER NOT NULL DEFAULT 0,
+		ssl_cert_changed_at DATETIME,
+		ssl_prev_fingerprint TEXT NOT NULL DEFAULT '',
+		ssl_prev_issuer TEXT NOT NULL DEFAULT '',
+		ssl_prev_serial TEXT NOT NULL DEFAULT '',
+		last_alert_cert_fp TEXT NOT NULL DEFAULT '',
 		ssl_days_left INTEGER NOT NULL DEFAULT 0,
 		ssl_expires_at DATETIME,
 		ssl_issuer TEXT NOT NULL DEFAULT '',
@@ -243,6 +257,47 @@ func (d *DB) migrate() error {
 		is_read INTEGER NOT NULL DEFAULT 0,
 		created_at DATETIME NOT NULL
 	);
+
+	CREATE TABLE IF NOT EXISTS check_history (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		domain_id INTEGER NOT NULL,
+		ssl_status TEXT NOT NULL DEFAULT '',
+		ssl_days_left INTEGER NOT NULL DEFAULT 0,
+		domain_status TEXT NOT NULL DEFAULT '',
+		domain_days_left INTEGER NOT NULL DEFAULT 0,
+		latency_ms INTEGER NOT NULL DEFAULT 0,
+		created_at DATETIME NOT NULL
+	);
+
+	CREATE TABLE IF NOT EXISTS pending_alerts (
+		host TEXT PRIMARY KEY,
+		cert_fingerprint TEXT NOT NULL DEFAULT '',
+		messages TEXT NOT NULL DEFAULT '[]',
+		severity TEXT NOT NULL DEFAULT 'warning',
+		updated_at DATETIME NOT NULL
+	);
+
+	CREATE TABLE IF NOT EXISTS notification_outbox (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		title TEXT NOT NULL,
+		content TEXT NOT NULL,
+		severity TEXT NOT NULL DEFAULT 'warning',
+		host TEXT NOT NULL DEFAULT '',
+		attempts INTEGER NOT NULL DEFAULT 0,
+		next_retry_at DATETIME NOT NULL,
+		last_error TEXT NOT NULL DEFAULT '',
+		created_at DATETIME NOT NULL
+	);
+
+	CREATE TABLE IF NOT EXISTS audit_logs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		ip TEXT NOT NULL DEFAULT '',
+		method TEXT NOT NULL DEFAULT '',
+		path TEXT NOT NULL DEFAULT '',
+		status INTEGER NOT NULL DEFAULT 0,
+		detail TEXT NOT NULL DEFAULT '',
+		created_at DATETIME NOT NULL
+	);
 	`
 	if _, err := d.db.Exec(schema); err != nil {
 		return err
@@ -257,6 +312,12 @@ func (d *DB) migrate() error {
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN ssl_details TEXT NOT NULL DEFAULT ''")
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN ssl_cert_fingerprint TEXT NOT NULL DEFAULT ''")
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN ssl_cert_info TEXT NOT NULL DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN ssl_cert_changed INTEGER NOT NULL DEFAULT 0")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN ssl_cert_changed_at DATETIME")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN ssl_prev_fingerprint TEXT NOT NULL DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN ssl_prev_issuer TEXT NOT NULL DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN ssl_prev_serial TEXT NOT NULL DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN last_alert_cert_fp TEXT NOT NULL DEFAULT ''")
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0")
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN notify_disabled INTEGER NOT NULL DEFAULT 0")
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN last_alert_ssl_tier INTEGER NOT NULL DEFAULT 0")
@@ -269,6 +330,10 @@ func (d *DB) migrate() error {
 	_, _ = d.db.Exec("CREATE INDEX IF NOT EXISTS idx_dns_sync_configs_domain ON dns_sync_configs(domain)")
 	_, _ = d.db.Exec("CREATE INDEX IF NOT EXISTS idx_notifications_created_at ON notifications(created_at DESC)")
 	_, _ = d.db.Exec("CREATE INDEX IF NOT EXISTS idx_notifications_is_read ON notifications(is_read)")
+	_, _ = d.db.Exec("CREATE INDEX IF NOT EXISTS idx_check_history_domain_created ON check_history(domain_id, created_at DESC)")
+	_, _ = d.db.Exec("CREATE INDEX IF NOT EXISTS idx_check_history_created ON check_history(created_at)")
+	_, _ = d.db.Exec("CREATE INDEX IF NOT EXISTS idx_outbox_next_retry ON notification_outbox(next_retry_at)")
+	_, _ = d.db.Exec("CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC)")
 
 	return nil
 }
@@ -481,6 +546,7 @@ func (d *DB) GetAllDomains() ([]Domain, error) {
 	rows, err := d.db.Query(`
 		SELECT id, host, port, check_ssl, check_domain, multi_host, hosts_list, ssl_details,
 		       ssl_cert_fingerprint, ssl_cert_info,
+		       ssl_cert_changed, ssl_cert_changed_at, ssl_prev_fingerprint, ssl_prev_issuer, ssl_prev_serial, last_alert_cert_fp,
 		       ssl_days_left, ssl_expires_at, ssl_issuer, ssl_status, ssl_error,
 		       domain_days_left, domain_expires_at, domain_status, domain_error,
 		       last_alert_ssl_tier, last_alert_domain_tier, last_alert_ssl_at, last_alert_domain_at,
@@ -496,10 +562,11 @@ func (d *DB) GetAllDomains() ([]Domain, error) {
 	var domains []Domain
 	for rows.Next() {
 		var dom Domain
-		var checkSSLInt, checkDomInt, multiHostInt, isPinnedInt, notifyDisabledInt int
+		var checkSSLInt, checkDomInt, multiHostInt, isPinnedInt, notifyDisabledInt, certChangedInt int
 		if err := rows.Scan(
 			&dom.ID, &dom.Host, &dom.Port, &checkSSLInt, &checkDomInt, &multiHostInt, &dom.HostsList, &dom.SSLDetails,
 			&dom.SSLCertFingerprint, &dom.SSLCertInfo,
+			&certChangedInt, &dom.SSLCertChangedAt, &dom.SSLPrevFingerprint, &dom.SSLPrevIssuer, &dom.SSLPrevSerial, &dom.LastAlertCertFP,
 			&dom.SSLDaysLeft, &dom.SSLExpiresAt, &dom.SSLIssuer, &dom.SSLStatus, &dom.SSLError,
 			&dom.DomainDaysLeft, &dom.DomainExpiresAt, &dom.DomainStatus, &dom.DomainError,
 			&dom.LastAlertSSLTier, &dom.LastAlertDomainTier, &dom.LastAlertSSLAt, &dom.LastAlertDomainAt,
@@ -512,6 +579,7 @@ func (d *DB) GetAllDomains() ([]Domain, error) {
 		dom.MultiHost = (multiHostInt == 1)
 		dom.IsPinned = (isPinnedInt == 1)
 		dom.NotifyDisabled = (notifyDisabledInt == 1)
+		dom.SSLCertChanged = (certChangedInt == 1)
 		domains = append(domains, dom)
 	}
 	return domains, rows.Err()
@@ -519,10 +587,11 @@ func (d *DB) GetAllDomains() ([]Domain, error) {
 
 func (d *DB) GetDomainByID(id int64) (*Domain, error) {
 	var dom Domain
-	var checkSSLInt, checkDomInt, multiHostInt, isPinnedInt, notifyDisabledInt int
+	var checkSSLInt, checkDomInt, multiHostInt, isPinnedInt, notifyDisabledInt, certChangedInt int
 	err := d.db.QueryRow(`
 		SELECT id, host, port, check_ssl, check_domain, multi_host, hosts_list, ssl_details,
 		       ssl_cert_fingerprint, ssl_cert_info,
+		       ssl_cert_changed, ssl_cert_changed_at, ssl_prev_fingerprint, ssl_prev_issuer, ssl_prev_serial, last_alert_cert_fp,
 		       ssl_days_left, ssl_expires_at, ssl_issuer, ssl_status, ssl_error,
 		       domain_days_left, domain_expires_at, domain_status, domain_error,
 		       last_alert_ssl_tier, last_alert_domain_tier, last_alert_ssl_at, last_alert_domain_at,
@@ -532,6 +601,7 @@ func (d *DB) GetDomainByID(id int64) (*Domain, error) {
 	`, id).Scan(
 		&dom.ID, &dom.Host, &dom.Port, &checkSSLInt, &checkDomInt, &multiHostInt, &dom.HostsList, &dom.SSLDetails,
 		&dom.SSLCertFingerprint, &dom.SSLCertInfo,
+		&certChangedInt, &dom.SSLCertChangedAt, &dom.SSLPrevFingerprint, &dom.SSLPrevIssuer, &dom.SSLPrevSerial, &dom.LastAlertCertFP,
 		&dom.SSLDaysLeft, &dom.SSLExpiresAt, &dom.SSLIssuer, &dom.SSLStatus, &dom.SSLError,
 		&dom.DomainDaysLeft, &dom.DomainExpiresAt, &dom.DomainStatus, &dom.DomainError,
 		&dom.LastAlertSSLTier, &dom.LastAlertDomainTier, &dom.LastAlertSSLAt, &dom.LastAlertDomainAt,
@@ -545,6 +615,7 @@ func (d *DB) GetDomainByID(id int64) (*Domain, error) {
 	dom.MultiHost = (multiHostInt == 1)
 	dom.IsPinned = (isPinnedInt == 1)
 	dom.NotifyDisabled = (notifyDisabledInt == 1)
+	dom.SSLCertChanged = (certChangedInt == 1)
 	return &dom, nil
 }
 
@@ -694,18 +765,42 @@ func (d *DB) UpdateDomainCheckResult(
 	sslDaysLeft int, sslExpiresAt *time.Time, sslIssuer, sslStatus, sslError, sslDetails, sslCertFingerprint, sslCertInfo string,
 	domainDaysLeft int, domainExpiresAt *time.Time, domainStatus, domainError string,
 ) error {
+	return d.UpdateDomainCheckResultWithCert(id, sslDaysLeft, sslExpiresAt, sslIssuer, sslStatus, sslError, sslDetails, sslCertFingerprint, sslCertInfo,
+		false, nil, "", "", "",
+		domainDaysLeft, domainExpiresAt, domainStatus, domainError)
+}
+
+// UpdateDomainCheckResultWithCert updates check results plus certificate change tracking metadata.
+func (d *DB) UpdateDomainCheckResultWithCert(
+	id int64,
+	sslDaysLeft int, sslExpiresAt *time.Time, sslIssuer, sslStatus, sslError, sslDetails, sslCertFingerprint, sslCertInfo string,
+	certChanged bool, certChangedAt *time.Time, prevFingerprint, prevIssuer, prevSerial string,
+	domainDaysLeft int, domainExpiresAt *time.Time, domainStatus, domainError string,
+) error {
 	now := time.Now().UTC()
+	changedInt := 0
+	if certChanged {
+		changedInt = 1
+	}
 	_, err := d.db.Exec(`
 		UPDATE domains
 		SET ssl_days_left = ?, ssl_expires_at = ?, ssl_issuer = ?, ssl_status = ?, ssl_error = ?, ssl_details = ?,
 		    ssl_cert_fingerprint = ?, ssl_cert_info = ?,
+		    ssl_cert_changed = ?, ssl_cert_changed_at = ?, ssl_prev_fingerprint = ?, ssl_prev_issuer = ?, ssl_prev_serial = ?,
 		    domain_days_left = ?, domain_expires_at = ?, domain_status = ?, domain_error = ?,
 		    last_checked_at = ?, updated_at = ?
 		WHERE id = ?
 	`, sslDaysLeft, sslExpiresAt, sslIssuer, sslStatus, sslError, sslDetails,
 		sslCertFingerprint, sslCertInfo,
+		changedInt, certChangedAt, prevFingerprint, prevIssuer, prevSerial,
 		domainDaysLeft, domainExpiresAt, domainStatus, domainError,
 		now, now, id)
+	return err
+}
+
+// UpdateDomainAlertCertFP records the latest certificate fingerprint already alerted for a domain.
+func (d *DB) UpdateDomainAlertCertFP(id int64, fp string) error {
+	_, err := d.db.Exec("UPDATE domains SET last_alert_cert_fp = ? WHERE id = ?", fp, id)
 	return err
 }
 
@@ -717,7 +812,7 @@ func (d *DB) GetSharedCertHosts(fingerprint string, excludeDomainID int64) ([]st
 	rows, err := d.db.Query(`
 		SELECT id, host, multi_host, ssl_details, ssl_cert_fingerprint
 		FROM domains
-		WHERE id != ? AND check_ssl = 1 AND (ssl_cert_fingerprint = ? OR multi_host = 1)
+		WHERE id != ? AND check_ssl = 1 AND (ssl_cert_fingerprint = ? OR ssl_details != '')
 		ORDER BY id ASC
 	`, excludeDomainID, fingerprint)
 	if err != nil {
@@ -735,7 +830,7 @@ func (d *DB) GetSharedCertHosts(fingerprint string, excludeDomainID int64) ([]st
 			return nil, err
 		}
 		matched := rowFP == fingerprint
-		if !matched && multiHostInt == 1 && sslDetails != "" {
+		if !matched && sslDetails != "" {
 			var nodes []struct {
 				Fingerprint string `json:"fingerprint"`
 			}
@@ -812,16 +907,29 @@ func (d *DB) EnsureDefaultSettings() {
 		"apprise_urls":                "[]",
 		"turnstile_enabled":           "false",
 		"turnstile_site_key":          "",
-		"turnstile_secret_key":         "",
+		"turnstile_secret_key":        "",
 		"notification_mode":           "realtime",
 		"notification_batch_time":     "09:00",
 		"notification_batch_interval": "09:00",
+		"panel_url":                   "",
+		"history_retention_days":      "30",
+		"notification_retention_days": "90",
+		"auto_multi_ip":               "false",
+		"ssl_http_probe":              "false",
+		"maintenance_start":           "",
+		"maintenance_end":             "",
 	}
 	for k, v := range defaults {
 		var exists int
 		_ = d.db.QueryRow("SELECT COUNT(*) FROM settings WHERE key = ?", k).Scan(&exists)
 		if exists == 0 {
 			_ = d.SetSetting(k, v)
+		}
+	}
+	if strings.TrimSpace(d.GetSetting("api_token", "")) == "" {
+		buf := make([]byte, 24)
+		if _, err := rand.Read(buf); err == nil {
+			_ = d.SetSetting("api_token", hex.EncodeToString(buf))
 		}
 	}
 }
@@ -1321,4 +1429,217 @@ func (d *DB) GetUnreadNotificationCount() (int, error) {
 	return count, err
 }
 
+// CheckHistory stores one check result row for trend and uptime history.
+type CheckHistory struct {
+	ID             int64     `json:"id"`
+	DomainID       int64     `json:"domain_id"`
+	SSLStatus      string    `json:"ssl_status"`
+	SSLDaysLeft    int       `json:"ssl_days_left"`
+	DomainStatus   string    `json:"domain_status"`
+	DomainDaysLeft int       `json:"domain_days_left"`
+	LatencyMs      int64     `json:"latency_ms"`
+	CreatedAt      time.Time `json:"created_at"`
+}
 
+func (d *DB) AddCheckHistory(domainID int64, sslStatus string, sslDaysLeft int, domainStatus string, domainDaysLeft int, latencyMs int64) error {
+	_, err := d.db.Exec(`
+		INSERT INTO check_history (domain_id, ssl_status, ssl_days_left, domain_status, domain_days_left, latency_ms, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, domainID, sslStatus, sslDaysLeft, domainStatus, domainDaysLeft, latencyMs, time.Now().UTC())
+	return err
+}
+
+func (d *DB) GetCheckHistory(domainID int64, limit int) ([]CheckHistory, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	rows, err := d.db.Query(`
+		SELECT id, domain_id, ssl_status, ssl_days_left, domain_status, domain_days_left, latency_ms, created_at
+		FROM check_history
+		WHERE domain_id = ?
+		ORDER BY created_at DESC
+		LIMIT ?
+	`, domainID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []CheckHistory
+	for rows.Next() {
+		var h CheckHistory
+		if err := rows.Scan(&h.ID, &h.DomainID, &h.SSLStatus, &h.SSLDaysLeft, &h.DomainStatus, &h.DomainDaysLeft, &h.LatencyMs, &h.CreatedAt); err != nil {
+			return nil, err
+		}
+		list = append(list, h)
+	}
+	return list, rows.Err()
+}
+
+// PendingAlert is a persisted batch notification item.
+type PendingAlert struct {
+	Host            string    `json:"host"`
+	CertFingerprint string    `json:"cert_fingerprint"`
+	Messages        []string  `json:"messages"`
+	Severity        string    `json:"severity"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
+func (d *DB) UpsertPendingAlert(host, certFingerprint string, messages []string, severity string) error {
+	raw, err := json.Marshal(messages)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	_, err = d.db.Exec(`
+		INSERT INTO pending_alerts (host, cert_fingerprint, messages, severity, updated_at)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(host) DO UPDATE SET
+			cert_fingerprint = excluded.cert_fingerprint,
+			messages = excluded.messages,
+			severity = CASE
+				WHEN ? IN ('critical','expired','error') THEN excluded.severity
+				ELSE pending_alerts.severity
+			END,
+			updated_at = excluded.updated_at
+	`, host, certFingerprint, string(raw), severity, now, severity)
+	return err
+}
+
+func (d *DB) ListPendingAlerts() ([]PendingAlert, error) {
+	rows, err := d.db.Query(`SELECT host, cert_fingerprint, messages, severity, updated_at FROM pending_alerts ORDER BY updated_at ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []PendingAlert
+	for rows.Next() {
+		var item PendingAlert
+		var raw string
+		if err := rows.Scan(&item.Host, &item.CertFingerprint, &raw, &item.Severity, &item.UpdatedAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(raw), &item.Messages)
+		list = append(list, item)
+	}
+	return list, rows.Err()
+}
+
+func (d *DB) CountPendingAlerts() int {
+	var count int
+	_ = d.db.QueryRow("SELECT COUNT(*) FROM pending_alerts").Scan(&count)
+	return count
+}
+
+func (d *DB) DeletePendingAlerts(hosts []string) error {
+	if len(hosts) == 0 {
+		return nil
+	}
+	tx, err := d.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.Prepare("DELETE FROM pending_alerts WHERE host = ?")
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, host := range hosts {
+		if _, err := stmt.Exec(host); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// OutboxNotification stores a failed external notification awaiting retry.
+type OutboxNotification struct {
+	ID          int64     `json:"id"`
+	Title       string    `json:"title"`
+	Content     string    `json:"content"`
+	Severity    string    `json:"severity"`
+	Host        string    `json:"host"`
+	Attempts    int       `json:"attempts"`
+	NextRetryAt time.Time `json:"next_retry_at"`
+	LastError   string    `json:"last_error"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+func (d *DB) EnqueueOutbox(title, content, severity, host, lastError string) error {
+	now := time.Now().UTC()
+	_, err := d.db.Exec(`
+		INSERT INTO notification_outbox (title, content, severity, host, attempts, next_retry_at, last_error, created_at)
+		VALUES (?, ?, ?, ?, 1, ?, ?, ?)
+	`, title, content, severity, host, now.Add(time.Minute), lastError, now)
+	return err
+}
+
+func (d *DB) ListDueOutbox(now time.Time, limit int) ([]OutboxNotification, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	rows, err := d.db.Query(`
+		SELECT id, title, content, severity, host, attempts, next_retry_at, last_error, created_at
+		FROM notification_outbox
+		WHERE next_retry_at <= ?
+		ORDER BY next_retry_at ASC
+		LIMIT ?
+	`, now.UTC(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []OutboxNotification
+	for rows.Next() {
+		var o OutboxNotification
+		if err := rows.Scan(&o.ID, &o.Title, &o.Content, &o.Severity, &o.Host, &o.Attempts, &o.NextRetryAt, &o.LastError, &o.CreatedAt); err != nil {
+			return nil, err
+		}
+		list = append(list, o)
+	}
+	return list, rows.Err()
+}
+
+func (d *DB) UpdateOutboxRetry(id int64, attempts int, nextRetry time.Time, lastError string) error {
+	_, err := d.db.Exec(`UPDATE notification_outbox SET attempts = ?, next_retry_at = ?, last_error = ? WHERE id = ?`, attempts, nextRetry.UTC(), lastError, id)
+	return err
+}
+
+func (d *DB) DeleteOutbox(id int64) error {
+	_, err := d.db.Exec(`DELETE FROM notification_outbox WHERE id = ?`, id)
+	return err
+}
+
+// AuditLog records mutating API operations for later traceability.
+type AuditLog struct {
+	ID        int64     `json:"id"`
+	IP        string    `json:"ip"`
+	Method    string    `json:"method"`
+	Path      string    `json:"path"`
+	Status    int       `json:"status"`
+	Detail    string    `json:"detail"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (d *DB) AddAuditLog(ip, method, path string, status int, detail string) {
+	_, _ = d.db.Exec(`
+		INSERT INTO audit_logs (ip, method, path, status, detail, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, ip, method, path, status, detail, time.Now().UTC())
+}
+
+// PruneOldData removes history, notifications and audit rows older than the configured retention windows.
+func (d *DB) PruneOldData(historyRetentionDays, notificationRetentionDays int) error {
+	now := time.Now().UTC()
+	if historyRetentionDays > 0 {
+		_, _ = d.db.Exec("DELETE FROM check_history WHERE created_at < ?", now.AddDate(0, 0, -historyRetentionDays))
+	}
+	if notificationRetentionDays > 0 {
+		_, _ = d.db.Exec("DELETE FROM notifications WHERE created_at < ?", now.AddDate(0, 0, -notificationRetentionDays))
+	}
+	_, _ = d.db.Exec("DELETE FROM audit_logs WHERE created_at < ?", now.AddDate(0, 0, -90))
+	return nil
+}
+
+// Ping verifies database connectivity.
+func (d *DB) Ping() error { return d.db.Ping() }

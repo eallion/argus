@@ -605,6 +605,57 @@ function rdapFilterCategory(d: Domain | null | undefined): string {
   return "等待巡检";
 }
 
+const GROUP_SUMMARY_FILTER_ORDER = ["需注意", "正常", "等待巡检", "共用证书"];
+
+function groupApexBadgeLabels(
+  g: DomainGroup,
+  syncConfigs: DNSSyncConfig[],
+): string[] {
+  const labels: string[] = [];
+  const apexTarget = g.targets.find((t) => t.host.toLowerCase() === g.apex);
+  const nsTarget =
+    (apexTarget?.ns_provider ? apexTarget : undefined) ||
+    g.targets.find((t) => t.ns_provider);
+  const nsName = nsTarget?.ns_provider || apexTarget?.platform_name || "";
+  if (nsName) labels.push(nsName);
+  const syncConf = syncConfigs.find(
+    (c) => (c.domain || "").toLowerCase() === g.apex,
+  );
+  if (syncConf?.cron_spec) labels.push(`计划: ${syncConf.cron_spec}`);
+  return labels;
+}
+
+function groupSummaryBadgeLabels(g: DomainGroup): string[] {
+  const labels: string[] = [];
+  if (g.sslWarning > 0) labels.push("需注意");
+  if (g.sslHealthy > 0) labels.push("正常");
+  if (g.sslHealthy === 0 && g.sslWarning === 0) labels.push("等待巡检");
+  if (g.sharedCertTargets > 0) labels.push("共用证书");
+  return labels;
+}
+
+function hostBadgeLabels(d: Domain): string[] {
+  const labels: string[] = [];
+  if (d.port && d.port !== "443") labels.push(`:${d.port}`);
+  if (d.platform_name) labels.push(d.platform_name);
+  if (d.check_ssl !== false && d.multi_host) labels.push("多主机");
+  if (
+    d.check_ssl !== false &&
+    !d.multi_host &&
+    parseSSLDetails(d).length > 1
+  ) {
+    labels.push("多节点");
+  }
+  if (d.cron_spec) labels.push(`计划: ${d.cron_spec}`);
+  if (d.notify_disabled) labels.push("免打扰");
+  if (d.sync_pending_delete) labels.push("待删除");
+  if (d.renewal_mode === "auto") {
+    labels.push(`自动续期 · ${d.renewal_platform || "平台"}`);
+  }
+  if (d.renewal_error) labels.push("续期凭据无权限");
+  return labels;
+}
+
 function buildTextFilterOptions(values: string[]): FilterOption[] {
   const counts = new Map<string, number>();
   values.forEach((value) => counts.set(value, (counts.get(value) ?? 0) + 1));
@@ -963,13 +1014,14 @@ export function Dashboard(props: DashboardProps) {
     null,
   );
   const [groupFilters, setGroupFilters] = useState<{
-    apex: Set<string> | null;
+    apexBadges: Set<string> | null;
+    summary: Set<string> | null;
     rdap: Set<string> | null;
-  }>({ apex: null, rdap: null });
+  }>({ apexBadges: null, summary: null, rdap: null });
   const [domainFilters, setDomainFilters] = useState<{
-    host: Set<string> | null;
+    hostBadges: Set<string> | null;
     ssl: Set<string> | null;
-  }>({ host: null, ssl: null });
+  }>({ hostBadges: null, ssl: null });
   const [currentApex, setCurrentApex] = useState("");
   const [activeFilter, setActiveFilter] = useState<FilterName>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -1026,7 +1078,18 @@ export function Dashboard(props: DashboardProps) {
   );
 
   const groupApexOptions = useMemo(
-    () => buildTextFilterOptions(groups.map((g) => g.apex)),
+    () =>
+      buildTextFilterOptions(
+        groups.flatMap((g) => groupApexBadgeLabels(g, dnsSyncConfigs)),
+      ),
+    [groups, dnsSyncConfigs],
+  );
+  const groupSummaryOptions = useMemo(
+    () =>
+      buildOrderedFilterOptions(
+        groups.flatMap(groupSummaryBadgeLabels),
+        GROUP_SUMMARY_FILTER_ORDER,
+      ),
     [groups],
   );
   const groupRdapOptions = useMemo(
@@ -1038,7 +1101,7 @@ export function Dashboard(props: DashboardProps) {
     [groups],
   );
   const domainHostOptions = useMemo(
-    () => buildTextFilterOptions(domainBaseList.map((d) => d.host)),
+    () => buildTextFilterOptions(domainBaseList.flatMap(hostBadgeLabels)),
     [domainBaseList],
   );
   const domainSslOptions = useMemo(
@@ -1051,8 +1114,8 @@ export function Dashboard(props: DashboardProps) {
   );
 
   useEffect(() => {
-    setGroupFilters({ apex: null, rdap: null });
-    setDomainFilters({ host: null, ssl: null });
+    setGroupFilters({ apexBadges: null, summary: null, rdap: null });
+    setDomainFilters({ hostBadges: null, ssl: null });
   }, [viewMode, currentApex]);
 
   const query = searchQuery.toLowerCase().trim();
@@ -1076,7 +1139,14 @@ export function Dashboard(props: DashboardProps) {
       if (activeFilter === "auto_renewal") {
         return g.targets.some((t) => t.renewal_mode === "auto");
       }
-      if (groupFilters.apex && !groupFilters.apex.has(g.apex)) return false;
+      if (groupFilters.apexBadges && groupFilters.apexBadges.size > 0) {
+        const tokens = groupApexBadgeLabels(g, dnsSyncConfigs);
+        if (!tokens.some((t) => groupFilters.apexBadges!.has(t))) return false;
+      }
+      if (groupFilters.summary && groupFilters.summary.size > 0) {
+        const tokens = groupSummaryBadgeLabels(g);
+        if (!tokens.some((t) => groupFilters.summary!.has(t))) return false;
+      }
       if (
         groupFilters.rdap &&
         !groupFilters.rdap.has(rdapFilterCategory(g.domainTarget))
@@ -1102,7 +1172,10 @@ export function Dashboard(props: DashboardProps) {
       if (activeFilter === "auto_renewal") {
         return d.renewal_mode === "auto";
       }
-      if (domainFilters.host && !domainFilters.host.has(d.host)) return false;
+      if (domainFilters.hostBadges && domainFilters.hostBadges.size > 0) {
+        const tokens = hostBadgeLabels(d);
+        if (!tokens.some((t) => domainFilters.hostBadges!.has(t))) return false;
+      }
       if (
         domainFilters.ssl &&
         !domainFilters.ssl.has(sslFilterCategory(d))
@@ -1711,11 +1784,14 @@ export function Dashboard(props: DashboardProps) {
                             />
                           </button>
                           <ColumnFilter
-                            label="主域名"
+                            label="主域名徽标"
                             options={groupApexOptions}
-                            selected={groupFilters.apex}
+                            selected={groupFilters.apexBadges}
                             onChange={(next) => {
-                              setGroupFilters((f) => ({ ...f, apex: next }));
+                              setGroupFilters((f) => ({
+                                ...f,
+                                apexBadges: next,
+                              }));
                               setPage(1);
                             }}
                             searchable
@@ -1755,7 +1831,20 @@ export function Dashboard(props: DashboardProps) {
                           />
                         </div>
                       </Table.Head>
-                      <Table.Head>子域名监控概况</Table.Head>
+                      <Table.Head>
+                        <div className="flex items-center gap-1 whitespace-nowrap">
+                          <span>子域名监控概况</span>
+                          <ColumnFilter
+                            label="子域名监控概况"
+                            options={groupSummaryOptions}
+                            selected={groupFilters.summary}
+                            onChange={(next) => {
+                              setGroupFilters((f) => ({ ...f, summary: next }));
+                              setPage(1);
+                            }}
+                          />
+                        </div>
+                      </Table.Head>
                       <Table.Head>最近巡检时间</Table.Head>
                       <Table.Head className="text-right">操作</Table.Head>
                     </>
@@ -1787,11 +1876,14 @@ export function Dashboard(props: DashboardProps) {
                             />
                           </button>
                           <ColumnFilter
-                            label="监控目标"
+                            label="监控目标徽标"
                             options={domainHostOptions}
-                            selected={domainFilters.host}
+                            selected={domainFilters.hostBadges}
                             onChange={(next) => {
-                              setDomainFilters((f) => ({ ...f, host: next }));
+                              setDomainFilters((f) => ({
+                                ...f,
+                                hostBadges: next,
+                              }));
                               setPage(1);
                             }}
                             searchable

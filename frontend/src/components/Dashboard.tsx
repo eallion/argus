@@ -670,9 +670,12 @@ export function Dashboard(props: DashboardProps) {
               className="flex items-center gap-2 rounded-lg px-1 py-0.5 text-kumo-strong hover:opacity-85"
               title="Argus - 返回首页"
             >
-              <span className="flex size-8 items-center justify-center rounded-lg bg-kumo-brand text-white shadow-sm">
-                <Globe size={18} weight="bold" />
-              </span>
+              <img
+                src="/favicon.svg"
+                alt=""
+                aria-hidden="true"
+                className="size-8 rounded-lg shadow-sm"
+              />
               <span className="text-base font-semibold tracking-tight">
                 Argus
               </span>
@@ -680,9 +683,12 @@ export function Dashboard(props: DashboardProps) {
             <span className="hidden text-xs text-kumo-subtle md:inline">
               SSL 证书与域名监控
             </span>
-            <span className="hidden items-center gap-1.5 rounded-full border border-kumo-line bg-kumo-elevated px-2.5 py-1 text-[11px] text-kumo-subtle sm:inline-flex">
+            <span
+              className="hidden items-center gap-1.5 rounded-full border border-kumo-line bg-kumo-elevated px-2.5 py-1 text-[11px] text-kumo-subtle sm:inline-flex"
+              title="当前运行版本"
+            >
               <span className="size-1.5 rounded-full bg-kumo-success" />
-              监控守护中
+              {settings?.version || "dev"}
             </span>
           </div>
 

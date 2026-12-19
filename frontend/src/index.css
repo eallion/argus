@@ -31,3 +31,17 @@
 .argus-tabs-h9 [data-kumo-part="indicator"] {
   height: 2.25rem;
 }
+
+/* Clickable controls use the pointer cursor; disabled controls keep the not-allowed cursor. */
+button,
+[role="button"],
+summary {
+  cursor: pointer;
+}
+
+button:disabled,
+[role="button"][aria-disabled="true"],
+button[data-disabled],
+[role="button"][data-disabled] {
+  cursor: not-allowed;
+}

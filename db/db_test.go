@@ -133,7 +133,7 @@ func TestSyncOwnershipRenewalAndSyncRunAudit(t *testing.T) {
 	if err := d.ClearDomainSyncPending(dom.ID); err != nil {
 		t.Fatalf("ClearDomainSyncPending: %v", err)
 	}
-	if err := d.UpdateDomainRenewal(dom.ID, "cloudflare", "auto", "api", false, 7, &now, `{"evidence":["test"]}`); err != nil {
+	if err := d.UpdateDomainRenewal(dom.ID, "cloudflare", "auto", "api", false, 7, &now, `{"evidence":["test"]}`, ""); err != nil {
 		t.Fatalf("UpdateDomainRenewal: %v", err)
 	}
 	dom, _ = d.GetDomainByID(dom.ID)

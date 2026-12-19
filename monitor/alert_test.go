@@ -60,7 +60,7 @@ func TestAutoRenewalDelayedFailureAlert(t *testing.T) {
 		t.Fatalf("seed result: %v", err)
 	}
 	now := time.Now().UTC()
-	if err := database.UpdateDomainRenewal(dom.ID, "cloudflare", renewal.ModeAuto, renewal.SourceAPI, false, 7, &now, "{}"); err != nil {
+	if err := database.UpdateDomainRenewal(dom.ID, "cloudflare", renewal.ModeAuto, renewal.SourceAPI, false, 7, &now, "{}", ""); err != nil {
 		t.Fatalf("set renewal: %v", err)
 	}
 	updated, _ := database.GetDomainByID(dom.ID)

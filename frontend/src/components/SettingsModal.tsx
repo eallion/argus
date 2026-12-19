@@ -25,7 +25,6 @@ import {
   Warning,
 } from "@phosphor-icons/react";
 import { authApi, dnsApi, settingsApi } from "../api";
-import { PlatformCredentials } from "./PlatformCredentials";
 import type {
   AuthStatus,
   DNSProviderMeta,
@@ -188,10 +187,21 @@ export function SettingsModal(props: SettingsModalProps) {
   const [testing, setTesting] = useState(false);
   const [flushing, setFlushing] = useState(false);
   const [syncingConfigId, setSyncingConfigId] = useState<number | null>(null);
+  const [syncProviderFilter, setSyncProviderFilter] = useState("all");
 
   useEffect(() => {
     if (open) setTab(initialTab);
   }, [open, initialTab]);
+
+  useEffect(() => {
+    if (
+      syncProviderFilter !== "all" &&
+      syncProviderFilter !== "none" &&
+      !savedProviders.some((p) => String(p.id) === syncProviderFilter)
+    ) {
+      setSyncProviderFilter("all");
+    }
+  }, [savedProviders, syncProviderFilter]);
 
   useEffect(() => {
     if (!open || !settings) return;
@@ -268,6 +278,14 @@ export function SettingsModal(props: SettingsModalProps) {
       return prev.filter((n) => n !== value);
     });
   };
+
+  const filteredSyncConfigs = useMemo(() => {
+    if (syncProviderFilter === "all") return syncConfigs;
+    if (syncProviderFilter === "none") {
+      return syncConfigs.filter((c) => !c.provider_id || c.provider_id <= 0);
+    }
+    return syncConfigs.filter((c) => String(c.provider_id) === syncProviderFilter);
+  }, [syncConfigs, syncProviderFilter]);
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
@@ -1030,6 +1048,7 @@ export function SettingsModal(props: SettingsModalProps) {
             <div className="flex flex-col gap-4">
               <SectionCard
                 title="API 凭据"
+                description="自动续期识别直接复用这里的凭据，同一平台可添加多个账号。Cloudflare 需 SSL and Certificates Read；阿里云 ESA 需 esa:ListCertificates；EdgeOne 需 QcloudTEOReadOnlyAccess。"
                 actions={
                   <div className="flex flex-wrap items-center gap-2">
                     <Button
@@ -1103,15 +1122,35 @@ export function SettingsModal(props: SettingsModalProps) {
 
               <SectionCard
                 title="同步规则与黑名单"
-                description="管理域名的自动同步状态与过滤黑名单"
+                description={`管理域名的自动同步状态与过滤黑名单（当前显示 ${filteredSyncConfigs.length} / ${syncConfigs.length} 条）`}
+                actions={
+                  <Select
+                    aria-label="按 API 凭据筛选同步规则"
+                    className="w-56"
+                    value={syncProviderFilter}
+                    onValueChange={(v) => setSyncProviderFilter(v ?? "all")}
+                    items={[
+                      { value: "all", label: `全部凭据 (${syncConfigs.length})` },
+                      { value: "none", label: "未关联凭据" },
+                      ...savedProviders.map((p) => ({
+                        value: String(p.id),
+                        label: `${p.name} · ${p.provider_type} (${syncConfigs.filter((c) => c.provider_id === p.id).length})`,
+                      })),
+                    ]}
+                  />
+                }
               >
                 {syncConfigs.length === 0 ? (
                   <div className="rounded-lg border border-dashed border-kumo-line px-3 py-4 text-center text-xs text-kumo-subtle">
                     暂无域名同步规则与黑名单。在“域名 API”中勾选自动同步即可在此管理。
                   </div>
+                ) : filteredSyncConfigs.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-kumo-line px-3 py-4 text-center text-xs text-kumo-subtle">
+                    当前筛选条件下暂无同步规则，请切换 API 凭据或选择“全部凭据”。
+                  </div>
                 ) : (
                   <div className="flex flex-col gap-2">
-                    {syncConfigs.map((c) => (
+                    {filteredSyncConfigs.map((c) => (
                       <div
                         key={c.id}
                         className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-kumo-line px-3 py-2.5"
@@ -1206,8 +1245,7 @@ export function SettingsModal(props: SettingsModalProps) {
                   </div>
                 )}
               </SectionCard>
-              <PlatformCredentials />
-            </div>
+                    </div>
           )}
 
           {tab === "about" && (

@@ -300,22 +300,25 @@ func (s *Service) detectRenewalIfNeeded(ctx context.Context, dom *db.Domain) {
 			}
 		}
 	}
-	if platformCreds, err := s.db.ListPlatformCredentials(); err == nil {
-		for _, p := range platformCreds {
-			addCred(p.Platform, p.AuthKey, p.AuthSecret, "", nil)
+	// Reuse DNS provider accounts for renewal inspection. Multiple accounts of the same platform are all tried.
+	if providers, err := s.db.ListDNSProviders(); err == nil {
+		for _, p := range providers {
+			addCred(p.ProviderType, p.AuthKey, p.AuthSecret, "", nil)
 		}
 	}
 
-	det := renewal.Detect(ctx, dom.Host, dom.Port, creds)
+	det, detectErr := renewal.Detect(ctx, dom.Host, dom.Port, creds)
 	now := time.Now().UTC()
-	if det.Mode != "" {
-		_ = s.db.UpdateDomainRenewal(dom.ID, det.Platform, det.Mode, det.Source, false, det.FailureAlertDays, &now, det.MetaJSON())
+	if detectErr != nil && renewal.IsPermissionError(detectErr) {
+		_ = s.db.UpdateDomainRenewal(dom.ID, "", "", renewal.SourceAPI, false, 0, &now, "", detectErr.Error())
 		return
 	}
-	// Cache empty detection attempt to avoid API calls on every check, preserving previous known platform.
-	if dom.RenewalPlatform != "" || dom.RenewalMode != "" || dom.RenewalDetectedAt == nil {
-		_ = s.db.UpdateDomainRenewal(dom.ID, dom.RenewalPlatform, dom.RenewalMode, dom.RenewalSource, false, dom.RenewalFailureAlertDays, &now, dom.RenewalMeta)
+	if det.Mode != "" {
+		_ = s.db.UpdateDomainRenewal(dom.ID, det.Platform, det.Mode, det.Source, false, det.FailureAlertDays, &now, det.MetaJSON(), "")
+		return
 	}
+	// Cache empty detection attempt and clear stale platform labels.
+	_ = s.db.UpdateDomainRenewal(dom.ID, "", "", "", false, 0, &now, "", "")
 }
 
 func statusForDays(expired bool, daysLeft, maxTier int) string {

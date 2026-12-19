@@ -28,6 +28,7 @@ import {
   Moon,
   PencilSimple,
   Plus,
+  ShieldCheck,
   Star,
   Sun,
   Trash,
@@ -323,6 +324,10 @@ export function Dashboard(props: DashboardProps) {
   const healthyCount = domains.filter((d) =>
     isTargetHealthy(d, maxDays),
   ).length;
+  const autoRenewalCount = useMemo(
+    () => domains.filter((d) => d.renewal_mode === "auto").length,
+    [domains],
+  );
 
   const groups = useMemo(
     () =>
@@ -781,7 +786,7 @@ export function Dashboard(props: DashboardProps) {
       </header>
 
       <main className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-5">
-        <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <button
             type="button"
             onClick={() => changeFilter("all")}
@@ -850,6 +855,23 @@ export function Dashboard(props: DashboardProps) {
               </span>
             </span>
           </button>
+
+          <div
+            className="flex items-center gap-3 rounded-xl border border-kumo-line bg-kumo-base p-4 text-left"
+            title="已由平台 API 确认自动续期的目标数量"
+          >
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-kumo-brand/10 text-kumo-brand">
+              <ShieldCheck size={21} />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-xs text-kumo-subtle">
+                托管平台自动续期
+              </span>
+              <span className="mt-0.5 block text-2xl font-semibold tabular-nums text-kumo-brand">
+                {autoRenewalCount}
+              </span>
+            </span>
+          </div>
 
           <button
             type="button"
@@ -1316,9 +1338,9 @@ export function Dashboard(props: DashboardProps) {
                                 </Badge>
                               </span>
                             )}
-                            {dom.renewal_mode === "suspected" && (
-                              <span title="通过 DNS/响应头推测的平台托管，尚未确认，不压降告警">
-                                <Badge variant="warning">疑似平台托管</Badge>
+                            {dom.renewal_error && (
+                              <span title={dom.renewal_error}>
+                                <Badge variant="error">续期凭据无权限</Badge>
                               </span>
                             )}
                           </div>

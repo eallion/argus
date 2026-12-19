@@ -6,7 +6,7 @@
 
 ## 核心特性
 
-- **可视化 Web 控制台**：单二进制内嵌 React + TypeScript + Vite 前端，采用 Cloudflare Kumo 与 Base UI 组件体系，支持深浅色主题、SSE 实时刷新与服务端分页。
+- **可视化 Web 控制台**：单二进制内嵌 React + TypeScript + Vite 前端，采用 Cloudflare Kumo 与 Base UI 组件体系，支持深浅色主题、SSE 实时刷新、服务端分页与手动任务完成通知。
 - **开箱即用，零配置启动**：无需预先编写或挂载任何 YAML 文件，启动容器即可在 Web 界面完成域名增删、周期调整与通知配置。
 - **安全与防护体系**：
   - 首次运行自动引导初始化管理员账号与高强度密码，基于 HTTP-Only Cookie 与安全 Session 鉴权。
@@ -14,18 +14,19 @@
   - **两步验证 (2FA / TOTP)**：支持 Bitwarden、1Password、Google Authenticator 等动态 6 位口令二次防护。
   - **Cloudflare Turnstile 人机验证**：登录页智能防撞库防护，且验证通过后若密码输错免除重复验证。
 - **SSL 证书巡检**：基于 Go 标准库 `crypto/tls` 与 `crypto/x509` 进行直连握手与验证，提取完整证书链、中间证书到期时间、TLS 版本/套件、OCSP 吊销状态、HSTS（可选）与证书指纹；证书非续期窗口内的指纹变化会触发安全告警。即使证书过期也可完整提取元数据并准确报告。
+- **灵活的监控目标模式**：可单独开启 SSL 巡检、域名到期巡检，或同时关闭两者使用“不检查（仅记录目标）”模式，适用于 SMTP、DDNS 等仅需保留记录的目标。
 - **分区解析与多主机模式 (Multi-Host SNI)**：针对境内外不同 CDN、多机房独立申请维护证书的场景，支持为单个域名配置多个探测主机/IP 列表（含备注别名），也可开启自动探测全部 A/AAAA 记录；直连各节点独立完成 SNI 握手与证书巡检，告警精准定位到具体异常节点。
 - **域名到期巡检 (RDAP)**：采用标准 RDAP 协议（RFC 7483 / 9083）解析注册到期时间，输入根域名时自动开启，子域（含 `www.` 域名）智能跳过；结果按可注册域名缓存 12 小时并复用 HTTP 连接。
 - **阶梯式告警策略**：四级预警阶梯（30 天临期关注、15 天预警注意、7 天橙色警告、3 天红色极危告警）；支持按证书指纹聚合批量告警、失败通知持久化重试、全局维护窗口静默与通知消息头部的面板回跳链接。
-- **自动续期平台识别**：API 优先识别 Cloudflare Universal/Advanced、阿里云 ESA 免费证书、多吉云“证书无忧”等托管证书；通过 CNAME/响应头启发式识别 EdgeOne、CloudFront、Vercel、Netlify、GitHub Pages 等平台（仅标记“疑似”，不误压告警），并支持人工覆盖。识别为自动续期后只在续期窗口过期仍未换证时告警。
-- **安全的 DNS 自动同步**：按声明式对账模型实现，仅删除同步规则创建/接管的域名；DNS 记录缺失先进入待删除状态（不发通知、不巡检），连续第二次同步仍缺失或超过宽限期才真正删除；具备空结果/异常骤降保护、批量删除阈值、单次同步互斥、重试退避与完整同步审计记录。
+- **自动续期平台识别**：复用 DNS 提供商凭据（支持同一平台多账号），不单独保存自动续期 AccessKey；仅依据平台 API 的权威结果判断是否自动续期：Cloudflare Universal/Advanced、阿里云 ESA 免费证书、EdgeOne 免费证书等；凭据无权限时在目标上明确提示 `续期凭据无权限`；未确认的平台不显示标签，多吉云暂不自动判定。支持人工覆盖，识别为自动续期后只在续期窗口过期仍未换证时告警。
+- **安全的 DNS 自动同步**：按声明式对账模型实现，仅删除同步规则创建/接管的域名；DNS 记录缺失先进入待删除状态（不发通知、不巡检），连续第二次同步仍缺失或超过宽限期才真正删除；具备空结果/异常骤降保护、批量删除阈值、单次同步互斥、重试退避与完整同步审计记录；同步规则列表支持按 API 凭据筛选。
 - **可观测性**：内置 `/healthz`、`/readyz`、`/metrics`（Prometheus 文本格式）与 `/api/v1/status`（支持 API Token Bearer 鉴权）；记录检查历史并支持历史与通知数据自动保留清理。
 - **批量导入与数据备份**：
   - **文本列表批量导入**：支持一行一个域名快速批量录入，自动剥离 URL 协议头、自动提取自定义端口、自动跳过重复已有项。
   - **全量配置备份 (JSON)**：一键导出所有监控目标与系统/通知/安全配置，支持备份文件上传一键恢复。
   - **纯文本域名导出 (TXT)**：导出干净的一行一个域名文本，便于二次整理与跨平台迁移。
 - **多渠道通知服务**：
-  - **下拉式便捷添加**：支持 Telegram、Bark (iOS)、Discord、Slack、SMTP 邮件、Ntfy、Gotify 及通用 Webhook，告别手写复杂 URL。
+  - **下拉式便捷添加**：支持 Telegram、Bark (iOS)、Discord、Slack、SMTP 邮件、Ntfy、Gotify、PushPlus 及通用 Webhook，告别手写复杂 URL。
   - **扩展 Apprise 架构**：可选联动 Apprise API 扩展飞书、钉钉、企业微信等 100+ 渠道。
   - **无死角在线测试**：自带有效渠道前置校验，防止空跑误报。
 - **嵌入式数据持久化**：采用纯 Go 驱动的嵌入式 SQLite（`modernc.org/sqlite`，无需 CGO），数据安全保存在单文件数据库中。
@@ -63,12 +64,34 @@
 - `TZ`：展示与定时通知使用的时区
 - `ARGUS_PANEL_URL` / `PANEL_URL`：通知消息头部的 Argus 面板地址兜底（优先级低于界面设置中的“面板公网地址”）
 
+### 平台凭据与权限
+
+同一云平台同一账号只需在“设置 → API 凭据”保存一套凭据，DNS 自动同步与自动续期识别共用；同一平台可保存多个账号，识别时会依次尝试匹配。
+
+| 平台 | 用途 | 所需权限 |
+|---|---|---|
+| Cloudflare | DNS 同步 | `Zone:Read`、`DNS:Read` |
+| Cloudflare | 自动续期识别 | `SSL and Certificates Read` |
+| 阿里云 ESA | DNS 同步 | `AliyunESAReadOnlyAccess`（含 `ListSites`、`ListRecords`） |
+| 阿里云 ESA | 自动续期识别 | `esa:ListCertificates` |
+| 腾讯云 EdgeOne | DNS 同步 / 自动续期识别 | `QcloudTEOReadOnlyAccess`（含 `DescribeZones`、`DescribeAccelerationDomains`、`DescribeDnsRecords`） |
+| 其他 DNS 提供商 | DNS 同步 | 以“API 凭据”表单中的权限说明为准 |
+
+说明：
+
+- 凭据权限不足时，目标列表会显示 `续期凭据无权限`，证书详情中展示具体错误。
+- 多吉云 DogeCloud 暂不自动判定“证书无忧”，可手动覆盖自动续期状态。
+- 其他通知渠道（Telegram、SMTP、PushPlus、Webhook 等）与 Cloudflare Turnstile 属于独立服务凭据，不能复用云平台 AccessKey。
+- 同步规则中的 `Zone ID / Site ID` 为可选标识字段，不是密钥；留空时自动按域名匹配。
+
 ### API 扩展
 
 - `GET /api/renewal/policies`：自动续期平台与默认续期窗口
 - `POST /api/domains/{id}/renewal`：手动覆盖/重置单目标自动续期识别
 - `GET /api/dns/sync-runs`、`GET /api/dns/sync-runs/{id}/changes`：DNS 同步运行与变更审计
-- `GET/POST /api/platform-credentials`、`DELETE /api/platform-credentials/{id}`：自动续期平台凭据（DogeCloud、Cloudflare、阿里云 ESA）
+- `GET /api/history`、`GET /api/events`：单目标检测历史与 SSE 实时事件
+- `GET /healthz`、`GET /readyz`、`GET /metrics`：健康检查与 Prometheus 指标
+- `GET /api/v1/status`：只读状态摘要，支持 `Authorization: Bearer <api_token>`
 
 ---
 
@@ -90,8 +113,12 @@
 │   └── db.go                   # SQLite 数据库管理模块（modernc.org/sqlite 纯 Go）
 ├── notifier/
 │   └── notifier.go             # 统一通知调度器（Shoutrrr + Apprise）
+├── dns_provider/               # Cloudflare / 阿里云 / 腾讯云 / AWS 等 DNS API 适配
 ├── server/
-│   └── server.go               # HTTP API 服务端、鉴权中间件与备份恢复路由
+│   ├── server.go               # HTTP API 服务端、鉴权中间件与备份恢复路由
+│   ├── extras.go               # SSE 事件中心、限流与审计中间件
+│   ├── monitor_endpoints.go    # 健康检查、指标、状态摘要与历史接口
+│   └── renewal_handlers.go     # 续期识别手动覆盖与同步审计接口
 ├── frontend/                   # React + TypeScript + Vite 前端源码 (Cloudflare Kumo + Base UI)
 ├── monitor/                    # 巡检服务、告警引擎、并发调度、历史与重试
 ├── renewal/                    # 自动续期平台识别、续期窗口与告警策略

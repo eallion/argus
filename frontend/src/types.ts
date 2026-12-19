@@ -83,6 +83,7 @@ export interface Domain {
   renewal_failure_alert_days?: number;
   renewal_detected_at?: string | null;
   renewal_meta?: string;
+  renewal_error?: string;
   created_at: string;
   updated_at: string;
 }

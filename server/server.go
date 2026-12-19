@@ -181,9 +181,6 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/domains/{id}/renewal", s.authMiddleware(s.handleSetDomainRenewal))
 	s.mux.HandleFunc("GET /api/dns/sync-runs", s.authMiddleware(s.handleListSyncRuns))
 	s.mux.HandleFunc("GET /api/dns/sync-runs/{id}/changes", s.authMiddleware(s.handleSyncRunChanges))
-	s.mux.HandleFunc("GET /api/platform-credentials", s.authMiddleware(s.handleListPlatformCredentials))
-	s.mux.HandleFunc("POST /api/platform-credentials", s.authMiddleware(s.handleSavePlatformCredential))
-	s.mux.HandleFunc("DELETE /api/platform-credentials/{id}", s.authMiddleware(s.handleDeletePlatformCredential))
 	s.mux.HandleFunc("GET /api/events", s.authMiddleware(s.handleEvents))
 
 	// Embedded Static Assets & SPA fallback

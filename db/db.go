@@ -78,6 +78,7 @@ type Domain struct {
 	RenewalFailureAlertDays int        `json:"renewal_failure_alert_days"`
 	RenewalDetectedAt       *time.Time `json:"renewal_detected_at"`
 	RenewalMeta             string     `json:"renewal_meta"`
+	RenewalError            string     `json:"renewal_error"`
 	CreatedAt               time.Time  `json:"created_at"`
 	UpdatedAt               time.Time  `json:"updated_at"`
 }
@@ -236,6 +237,7 @@ func (d *DB) migrate() error {
 		renewal_failure_alert_days INTEGER NOT NULL DEFAULT 0,
 		renewal_detected_at DATETIME,
 		renewal_meta TEXT NOT NULL DEFAULT '',
+		renewal_error TEXT NOT NULL DEFAULT '',
 		created_at DATETIME NOT NULL,
 		updated_at DATETIME NOT NULL
 	);
@@ -345,17 +347,6 @@ func (d *DB) migrate() error {
 		error TEXT NOT NULL DEFAULT ''
 	);
 
-	CREATE TABLE IF NOT EXISTS platform_credentials (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		name TEXT NOT NULL,
-		platform TEXT NOT NULL,
-		auth_key TEXT NOT NULL DEFAULT '',
-		auth_secret TEXT NOT NULL DEFAULT '',
-		extra TEXT NOT NULL DEFAULT '',
-		created_at DATETIME NOT NULL,
-		updated_at DATETIME NOT NULL
-	);
-
 	CREATE TABLE IF NOT EXISTS dns_sync_changes (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		run_id INTEGER NOT NULL DEFAULT 0,
@@ -398,6 +389,7 @@ func (d *DB) migrate() error {
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN renewal_failure_alert_days INTEGER NOT NULL DEFAULT 0")
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN renewal_detected_at DATETIME")
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN renewal_meta TEXT NOT NULL DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN renewal_error TEXT NOT NULL DEFAULT ''")
 	_, _ = d.db.Exec("ALTER TABLE dns_sync_configs ADD COLUMN delete_grace_hours INTEGER NOT NULL DEFAULT 24")
 	_, _ = d.db.Exec("ALTER TABLE dns_sync_configs ADD COLUMN max_delete_percent INTEGER NOT NULL DEFAULT 50")
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0")
@@ -638,7 +630,7 @@ func (d *DB) GetAllDomains() ([]Domain, error) {
 		       last_alert_ssl_tier, last_alert_domain_tier, last_alert_ssl_at, last_alert_domain_at,
 		       last_checked_at, is_pinned, notify_disabled, cron_spec, created_at, updated_at,
 		       source, sync_config_id, sync_pending_delete, sync_missing_since, sync_missing_count,
-		       renewal_platform, renewal_mode, renewal_source, renewal_manual, renewal_failure_alert_days, renewal_detected_at, renewal_meta
+		       renewal_platform, renewal_mode, renewal_source, renewal_manual, renewal_failure_alert_days, renewal_detected_at, renewal_meta, renewal_error
 		FROM domains
 		ORDER BY id ASC
 	`)
@@ -661,7 +653,7 @@ func (d *DB) GetAllDomains() ([]Domain, error) {
 			&dom.LastAlertSSLTier, &dom.LastAlertDomainTier, &dom.LastAlertSSLAt, &dom.LastAlertDomainAt,
 			&dom.LastCheckedAt, &isPinnedInt, &notifyDisabledInt, &dom.CronSpec, &dom.CreatedAt, &dom.UpdatedAt,
 			&dom.Source, &dom.SyncConfigID, &syncPendingInt, &dom.SyncMissingSince, &dom.SyncMissingCount,
-			&dom.RenewalPlatform, &dom.RenewalMode, &dom.RenewalSource, &renewalManualInt, &dom.RenewalFailureAlertDays, &dom.RenewalDetectedAt, &dom.RenewalMeta,
+			&dom.RenewalPlatform, &dom.RenewalMode, &dom.RenewalSource, &renewalManualInt, &dom.RenewalFailureAlertDays, &dom.RenewalDetectedAt, &dom.RenewalMeta, &dom.RenewalError,
 		); err != nil {
 			return nil, err
 		}
@@ -691,7 +683,7 @@ func (d *DB) GetDomainByID(id int64) (*Domain, error) {
 		       last_alert_ssl_tier, last_alert_domain_tier, last_alert_ssl_at, last_alert_domain_at,
 		       last_checked_at, is_pinned, notify_disabled, cron_spec, created_at, updated_at,
 		       source, sync_config_id, sync_pending_delete, sync_missing_since, sync_missing_count,
-		       renewal_platform, renewal_mode, renewal_source, renewal_manual, renewal_failure_alert_days, renewal_detected_at, renewal_meta
+		       renewal_platform, renewal_mode, renewal_source, renewal_manual, renewal_failure_alert_days, renewal_detected_at, renewal_meta, renewal_error
 		FROM domains
 		WHERE id = ?
 	`, id).Scan(
@@ -703,7 +695,7 @@ func (d *DB) GetDomainByID(id int64) (*Domain, error) {
 		&dom.LastAlertSSLTier, &dom.LastAlertDomainTier, &dom.LastAlertSSLAt, &dom.LastAlertDomainAt,
 		&dom.LastCheckedAt, &isPinnedInt, &notifyDisabledInt, &dom.CronSpec, &dom.CreatedAt, &dom.UpdatedAt,
 		&dom.Source, &dom.SyncConfigID, &syncPendingInt, &dom.SyncMissingSince, &dom.SyncMissingCount,
-		&dom.RenewalPlatform, &dom.RenewalMode, &dom.RenewalSource, &renewalManualInt, &dom.RenewalFailureAlertDays, &dom.RenewalDetectedAt, &dom.RenewalMeta,
+		&dom.RenewalPlatform, &dom.RenewalMode, &dom.RenewalSource, &renewalManualInt, &dom.RenewalFailureAlertDays, &dom.RenewalDetectedAt, &dom.RenewalMeta, &dom.RenewalError,
 	)
 	if err != nil {
 		return nil, err
@@ -1777,7 +1769,7 @@ func (d *DB) ClearDomainSyncPending(id int64) error {
 }
 
 // UpdateDomainRenewal stores platform renewal detection results.
-func (d *DB) UpdateDomainRenewal(id int64, platform, mode, source string, manual bool, failureAlertDays int, detectedAt *time.Time, meta string) error {
+func (d *DB) UpdateDomainRenewal(id int64, platform, mode, source string, manual bool, failureAlertDays int, detectedAt *time.Time, meta, renewalError string) error {
 	manualInt := 0
 	if manual {
 		manualInt = 1
@@ -1785,9 +1777,9 @@ func (d *DB) UpdateDomainRenewal(id int64, platform, mode, source string, manual
 	_, err := d.db.Exec(`
 		UPDATE domains
 		SET renewal_platform = ?, renewal_mode = ?, renewal_source = ?, renewal_manual = ?,
-		    renewal_failure_alert_days = ?, renewal_detected_at = ?, renewal_meta = ?, updated_at = ?
+		    renewal_failure_alert_days = ?, renewal_detected_at = ?, renewal_meta = ?, renewal_error = ?, updated_at = ?
 		WHERE id = ?
-	`, platform, mode, source, manualInt, failureAlertDays, detectedAt, meta, time.Now().UTC(), id)
+	`, platform, mode, source, manualInt, failureAlertDays, detectedAt, meta, renewalError, time.Now().UTC(), id)
 	return err
 }
 
@@ -1894,67 +1886,4 @@ func (d *DB) ListDNSSyncChanges(runID int64) ([]DNSSyncChange, error) {
 		list = append(list, c)
 	}
 	return list, rows.Err()
-}
-
-// PlatformCredential stores cloud/CDN platform credentials used only for renewal detection.
-type PlatformCredential struct {
-	ID         int64     `json:"id"`
-	Name       string    `json:"name"`
-	Platform   string    `json:"platform"`
-	AuthKey    string    `json:"auth_key"`
-	AuthSecret string    `json:"auth_secret,omitempty"`
-	Extra      string    `json:"extra,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
-}
-
-func (d *DB) ListPlatformCredentials() ([]PlatformCredential, error) {
-	rows, err := d.db.Query(`SELECT id, name, platform, auth_key, auth_secret, extra, created_at, updated_at FROM platform_credentials ORDER BY id ASC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var list []PlatformCredential
-	for rows.Next() {
-		var p PlatformCredential
-		if err := rows.Scan(&p.ID, &p.Name, &p.Platform, &p.AuthKey, &p.AuthSecret, &p.Extra, &p.CreatedAt, &p.UpdatedAt); err != nil {
-			return nil, err
-		}
-		list = append(list, p)
-	}
-	return list, rows.Err()
-}
-
-func (d *DB) GetPlatformCredentialByID(id int64) (*PlatformCredential, error) {
-	var p PlatformCredential
-	err := d.db.QueryRow(`SELECT id, name, platform, auth_key, auth_secret, extra, created_at, updated_at FROM platform_credentials WHERE id = ?`, id).
-		Scan(&p.ID, &p.Name, &p.Platform, &p.AuthKey, &p.AuthSecret, &p.Extra, &p.CreatedAt, &p.UpdatedAt)
-	if err != nil {
-		return nil, err
-	}
-	return &p, nil
-}
-
-func (d *DB) SavePlatformCredential(p *PlatformCredential) error {
-	now := time.Now().UTC()
-	if p.ID == 0 {
-		res, err := d.db.Exec(`INSERT INTO platform_credentials (name, platform, auth_key, auth_secret, extra, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			p.Name, strings.ToLower(strings.TrimSpace(p.Platform)), p.AuthKey, p.AuthSecret, p.Extra, now, now)
-		if err != nil {
-			return err
-		}
-		p.ID, _ = res.LastInsertId()
-		p.CreatedAt = now
-		p.UpdatedAt = now
-		return nil
-	}
-	_, err := d.db.Exec(`UPDATE platform_credentials SET name = ?, platform = ?, auth_key = ?, auth_secret = ?, extra = ?, updated_at = ? WHERE id = ?`,
-		p.Name, strings.ToLower(strings.TrimSpace(p.Platform)), p.AuthKey, p.AuthSecret, p.Extra, now, p.ID)
-	p.UpdatedAt = now
-	return err
-}
-
-func (d *DB) DeletePlatformCredential(id int64) error {
-	_, err := d.db.Exec(`DELETE FROM platform_credentials WHERE id = ?`, id)
-	return err
 }

@@ -357,7 +357,4 @@ export const renewalApi = {
   syncRuns: (configId?: number, limit = 50) =>
     api<{ runs: Array<Record<string, unknown>> }>(`/api/dns/sync-runs?limit=${limit}${configId ? `&config_id=${configId}` : ""}`),
   syncRunChanges: (runId: number) => api<{ changes: Array<Record<string, unknown>> }>(`/api/dns/sync-runs/${runId}/changes`),
-  platformCredentials: () => api<Array<{ id: number; name: string; platform: string; auth_key_mask: string; has_secret: boolean; created_at: string; updated_at: string }>>("/api/platform-credentials"),
-  savePlatformCredential: (body: Record<string, unknown>) => api<{ success: boolean; id: number }>("/api/platform-credentials", { method: "POST", body: JSON.stringify(body) }),
-  deletePlatformCredential: (id: number) => api<{ success: boolean }>(`/api/platform-credentials/${id}`, { method: "DELETE" }),
 };

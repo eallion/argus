@@ -20,18 +20,6 @@ func TestHostMatches(t *testing.T) {
 	}
 }
 
-func TestFindAutoCertFlag(t *testing.T) {
-	data := map[string]interface{}{
-		"data": map[string]interface{}{
-			"cert_auto_renew": true,
-		},
-	}
-	flag, key, ok := findAutoCertFlag(data)
-	if !ok || !flag || key != "data.cert_auto_renew" {
-		t.Fatalf("unexpected flag=%v key=%q ok=%v", flag, key, ok)
-	}
-}
-
 func TestFailureAlertDays(t *testing.T) {
 	if got := FailureAlertDays("cloudflare", 0); got != 7 {
 		t.Fatalf("cloudflare default=%d", got)
@@ -43,3 +31,17 @@ func TestFailureAlertDays(t *testing.T) {
 		t.Fatalf("override=%d", got)
 	}
 }
+
+func TestPermissionErrorDetection(t *testing.T) {
+	var err error = &PermissionError{Platform: "cloudflare", Message: "Cloudflare 凭据无权限：需要 SSL and Certificates Read 权限"}
+	if !IsPermissionError(err) {
+		t.Fatal("expected permission error")
+	}
+	if IsPermissionError(assertError("boom")) {
+		t.Fatal("generic error must not be treated as permission error")
+	}
+}
+
+type assertError string
+
+func (e assertError) Error() string { return string(e) }

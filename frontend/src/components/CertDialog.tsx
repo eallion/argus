@@ -488,14 +488,19 @@ export function CertDialog({
                   {policies.find((p) => p.platform === sourceDom.renewal_platform)?.name || sourceDom.renewal_platform}
                 </Badge>
               )}
-              {sourceDom.renewal_mode && (
-                <Badge variant={sourceDom.renewal_mode === "auto" ? "success" : sourceDom.renewal_mode === "suspected" ? "warning" : "neutral"}>
-                  {sourceDom.renewal_mode === "auto" ? "自动续期" : sourceDom.renewal_mode === "suspected" ? "疑似平台托管" : "手动续期"}
+              {(sourceDom.renewal_mode === "auto" || sourceDom.renewal_mode === "manual") && (
+                <Badge variant={sourceDom.renewal_mode === "auto" ? "success" : "neutral"}>
+                  {sourceDom.renewal_mode === "auto" ? "自动续期" : "手动续期"}
                 </Badge>
               )}
               <Badge variant="neutral">{sourceDom.renewal_source || "未识别"}</Badge>
             </div>
           </div>
+          {sourceDom.renewal_error && (
+            <div className="mb-2 rounded-md border border-kumo-danger/30 bg-kumo-danger/10 px-2.5 py-2 text-xs text-kumo-danger">
+              {sourceDom.renewal_error}
+            </div>
+          )}
           <div className="flex flex-wrap items-end gap-2">
             <Select
               aria-label="自动续期平台"
@@ -545,7 +550,7 @@ export function CertDialog({
             </Button>
           </div>
           <p className="mt-2 text-xs text-kumo-subtle">
-            API 识别优先；无凭据时通过 CNAME/响应头仅标记“疑似”，不会压掉告警。识别为自动续期后，仅在平台续期窗口过期仍未换证时告警。
+            仅当平台 API 权威确认后才启用自动续期识别；未确认时不显示平台标签。识别为自动续期后，仅在平台续期窗口过期仍未换证时告警。
           </p>
         </section>
       )}

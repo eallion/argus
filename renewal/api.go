@@ -3,21 +3,27 @@ package renewal
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha1"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"argus/dns_provider"
 )
+
+func isPermissionErrorText(text string) bool {
+	lower := strings.ToLower(text)
+	for _, token := range []string{"forbidden", "unauthorized", "authfailure", "permission", "accessdenied", "invalidaccesskey", "signaturedoesnotmatch", "nopermission"} {
+		if strings.Contains(lower, token) {
+			return true
+		}
+	}
+	return false
+}
 
 func hostMatches(host, pattern string) bool {
 	host = strings.TrimRight(strings.ToLower(strings.TrimSpace(host)), ".")
@@ -127,11 +133,17 @@ func detectCloudflare(ctx context.Context, client *http.Client, cred Credential,
 		}
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 		resp.Body.Close()
+		if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized {
+			return Detection{}, &PermissionError{Platform: "cloudflare", Message: "Cloudflare 凭据无权限：需要 Zone:Read 权限"}
+		}
 		if resp.StatusCode != http.StatusOK {
 			return Detection{}, fmt.Errorf("cloudflare zones HTTP %d", resp.StatusCode)
 		}
 		var zr cfZoneListResponse
 		if err := json.Unmarshal(body, &zr); err != nil || !zr.Success {
+			if isPermissionErrorText(string(body)) {
+				return Detection{}, &PermissionError{Platform: "cloudflare", Message: "Cloudflare 凭据无权限：需要 Zone:Read 权限"}
+			}
 			return Detection{}, fmt.Errorf("cloudflare zones API failed")
 		}
 		for _, candidate := range apexCandidates(host) {
@@ -168,13 +180,16 @@ func detectCloudflare(ctx context.Context, client *http.Client, cred Credential,
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized {
-			return Detection{}, fmt.Errorf("cloudflare certificate_packs permission denied")
+			return Detection{}, &PermissionError{Platform: "cloudflare", Message: "Cloudflare 凭据无权限：需要 SSL and Certificates Read 权限"}
 		}
 		if resp.StatusCode != http.StatusOK {
 			return Detection{}, fmt.Errorf("cloudflare certificate_packs HTTP %d", resp.StatusCode)
 		}
 		var pr cfCertPackResponse
 		if err := json.Unmarshal(body, &pr); err != nil || !pr.Success {
+			if isPermissionErrorText(string(body)) {
+				return Detection{}, &PermissionError{Platform: "cloudflare", Message: "Cloudflare 凭据无权限：需要 SSL and Certificates Read 权限"}
+			}
 			return Detection{}, fmt.Errorf("cloudflare certificate_packs API failed")
 		}
 		for _, pack := range pr.Result {
@@ -292,6 +307,9 @@ func esaSignedGet(ctx context.Context, client *http.Client, key, secret string, 
 	if err != nil {
 		return nil, err
 	}
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized {
+		return nil, &PermissionError{Platform: "aliyun_esa", Message: "阿里云 ESA 凭据无权限：需要 AliyunESAReadOnlyAccess 或 esa:ListCertificates 权限"}
+	}
 	if resp.StatusCode >= 400 {
 		return nil, fmt.Errorf("aliyun ESA HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
@@ -321,10 +339,19 @@ func detectAliyunESA(ctx context.Context, client *http.Client, cred Credential, 
 				"PageSize":       "50",
 			})
 			if err != nil {
+				if IsPermissionError(err) {
+					return Detection{}, err
+				}
 				continue
 			}
 			var sr esaListSitesResponse
-			if json.Unmarshal(body, &sr) != nil || sr.Code != "" {
+			if json.Unmarshal(body, &sr) != nil {
+				continue
+			}
+			if sr.Code != "" {
+				if isPermissionErrorText(sr.Code + " " + sr.Message) {
+					return Detection{}, &PermissionError{Platform: "aliyun_esa", Message: fmt.Sprintf("阿里云 ESA 凭据无权限 [%s]: %s", sr.Code, sr.Message)}
+				}
 				continue
 			}
 			for _, s := range sr.Sites {
@@ -362,6 +389,9 @@ func detectAliyunESA(ctx context.Context, client *http.Client, cred Credential, 
 			return Detection{}, err
 		}
 		if cr.Code != "" {
+			if isPermissionErrorText(cr.Code + " " + cr.Message) {
+				return Detection{}, &PermissionError{Platform: "aliyun_esa", Message: fmt.Sprintf("阿里云 ESA 凭据无权限 [%s]: %s", cr.Code, cr.Message)}
+			}
 			return Detection{}, fmt.Errorf("aliyun ESA API error [%s]: %s", cr.Code, cr.Message)
 		}
 		for _, c := range cr.Result {
@@ -410,98 +440,127 @@ func detectAliyunESA(ctx context.Context, client *http.Client, cred Credential, 
 	return Detection{}, fmt.Errorf("aliyun ESA no matching certificate")
 }
 
-// ---------- DogeCloud API detector ----------
+// ---------- EdgeOne API detector ----------
 
-func detectDogeCloud(ctx context.Context, client *http.Client, cred Credential, host string) (Detection, error) {
-	ak := strings.TrimSpace(cred.AuthKey)
-	sk := strings.TrimSpace(cred.AuthSecret)
-	if ak == "" || sk == "" {
-		return Detection{}, fmt.Errorf("dogecloud credential missing")
+type teoDomainResponse struct {
+	Response struct {
+		TotalCount          int `json:"TotalCount"`
+		AccelerationDomains []struct {
+			DomainName  string `json:"DomainName"`
+			Certificate struct {
+				Mode string `json:"Mode"`
+				List []struct {
+					Type   string `json:"Type"`
+					Status string `json:"Status"`
+				} `json:"List"`
+			} `json:"Certificate"`
+		} `json:"AccelerationDomains"`
+		Error *struct {
+			Code    string `json:"Code"`
+			Message string `json:"Message"`
+		} `json:"Error"`
+	} `json:"Response"`
+}
+
+func detectEdgeOne(ctx context.Context, client *http.Client, cred Credential, host string) (Detection, error) {
+	secretID := strings.TrimSpace(cred.AuthKey)
+	secretKey := strings.TrimSpace(cred.AuthSecret)
+	if secretID == "" || secretKey == "" {
+		return Detection{}, fmt.Errorf("edgeone credential missing")
 	}
-	path := "/cdn/domain/info.json"
-	body := "domain=" + url.QueryEscape(host)
-	signStr := path + "\n" + body
-	mac := hmac.New(sha1.New, []byte(sk))
-	mac.Write([]byte(signStr))
-	sign := hex.EncodeToString(mac.Sum(nil))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.dogecloud.com"+path, bytes.NewBufferString(body))
+	zoneID := strings.TrimSpace(cred.ZoneID)
+	if zoneID == "" {
+		for _, candidate := range apexCandidates(host) {
+			resolved, resolveErr := dns_provider.ResolveEdgeOneZoneID(ctx, client, secretID, secretKey, candidate, "")
+			if resolveErr == nil && resolved != "" {
+				zoneID = resolved
+				break
+			}
+			if resolveErr != nil && isPermissionErrorText(resolveErr.Error()) {
+				return Detection{}, &PermissionError{Platform: "edgeone", Message: "EdgeOne 凭据无权限：需要 QcloudTEOReadOnlyAccess 或 teo:DescribeAccelerationDomains 权限"}
+			}
+		}
+	}
+	if zoneID == "" {
+		return Detection{}, fmt.Errorf("edgeone zone not found")
+	}
+	const (
+		action  = "DescribeAccelerationDomains"
+		version = "2022-09-01"
+		apiHost = "teo.tencentcloudapi.com"
+	)
+	payload, _ := json.Marshal(map[string]interface{}{
+		"ZoneId": zoneID,
+		"Filters": []map[string]interface{}{
+			{"Name": "domain-name", "Values": []string{host}, "Fuzzy": false},
+		},
+		"Limit": 20,
+	})
+	now := time.Now().UTC()
+	timestamp := now.Unix()
+	date := now.Format("2006-01-02")
+	auth, err := dns_provider.SignTencentV3(secretID, secretKey, "teo", apiHost, action, version, date, timestamp, payload)
 	if err != nil {
 		return Detection{}, err
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", "TOKEN "+ak+":"+sign)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+apiHost, bytes.NewReader(payload))
+	if err != nil {
+		return Detection{}, err
+	}
+	req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	req.Header.Set("Host", apiHost)
+	req.Header.Set("Authorization", auth)
+	req.Header.Set("X-TC-Action", action)
+	req.Header.Set("X-TC-Version", version)
+	req.Header.Set("X-TC-Timestamp", strconv.FormatInt(timestamp, 10))
 	resp, err := client.Do(req)
 	if err != nil {
 		return Detection{}, err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
 		return Detection{}, err
 	}
-	var apiResp struct {
-		Code int                    `json:"code"`
-		Msg  string                 `json:"msg"`
-		Data map[string]interface{} `json:"data"`
-	}
-	if err := json.Unmarshal(raw, &apiResp); err != nil {
+	var apiRes teoDomainResponse
+	if err := json.Unmarshal(body, &apiRes); err != nil {
 		return Detection{}, err
 	}
-	if apiResp.Code != 200 {
-		return Detection{}, fmt.Errorf("dogecloud API error %d: %s", apiResp.Code, apiResp.Msg)
-	}
-	if flag, key, found := findAutoCertFlag(apiResp.Data); found {
-		mode := ModeManual
-		if flag {
-			mode = ModeAuto
+	if apiRes.Response.Error != nil {
+		if isPermissionErrorText(apiRes.Response.Error.Code + " " + apiRes.Response.Error.Message) {
+			return Detection{}, &PermissionError{Platform: "edgeone", Message: fmt.Sprintf("EdgeOne 凭据无权限 [%s]: %s", apiRes.Response.Error.Code, apiRes.Response.Error.Message)}
 		}
-		return Detection{
-			Platform: "dogecloud",
-			Mode:     mode,
-			Source:   SourceAPI,
-			Meta: map[string]interface{}{
-				"evidence": []string{"dogecloud:" + key + "=" + strconv.FormatBool(flag)},
-				"note":     "多吉云证书无忧需要域名单独开启，按 API 返回标记判断",
-			},
-		}, nil
+		return Detection{}, fmt.Errorf("edgeone API error [%s]: %s", apiRes.Response.Error.Code, apiRes.Response.Error.Message)
 	}
-	return Detection{}, fmt.Errorf("dogecloud API response has no auto certificate flag")
-}
-
-func findAutoCertFlag(v interface{}) (bool, string, bool) {
-	switch typed := v.(type) {
-	case map[string]interface{}:
-		keys := make([]string, 0, len(typed))
-		for k := range typed {
-			keys = append(keys, k)
+	for _, domain := range apiRes.Response.AccelerationDomains {
+		if !strings.EqualFold(strings.TrimRight(domain.DomainName, "."), host) {
+			continue
 		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			val := typed[k]
-			lk := strings.ToLower(k)
-			isCertFlag := strings.Contains(lk, "cert") || strings.Contains(lk, "ssl") || strings.Contains(lk, "renew") || strings.Contains(lk, "worry")
-			if isCertFlag && (strings.Contains(lk, "auto") || strings.Contains(lk, "worry")) {
-				switch b := val.(type) {
-				case bool:
-					return b, k, true
-				case float64:
-					return b != 0, k, true
-				case string:
-					ls := strings.ToLower(strings.TrimSpace(b))
-					if ls == "true" || ls == "1" || ls == "on" || ls == "enabled" || ls == "yes" {
-						return true, k, true
-					}
-					if ls == "false" || ls == "0" || ls == "off" || ls == "disabled" || ls == "no" {
-						return false, k, true
-					}
-				}
-			}
-			if sub, ok := val.(map[string]interface{}); ok {
-				if flag, key, found := findAutoCertFlag(sub); found {
-					return flag, k + "." + key, found
-				}
-			}
+		mode := strings.ToLower(strings.TrimSpace(domain.Certificate.Mode))
+		switch mode {
+		case "eofreecert", "eofreecert_manual":
+			return Detection{
+				Platform: "edgeone",
+				Mode:     ModeAuto,
+				Source:   SourceAPI,
+				Meta: map[string]interface{}{
+					"evidence": []string{"edgeone cert mode: " + mode},
+					"mode":     mode,
+					"note":     "EdgeOne 免费证书由平台自动申请、部署和续期",
+				},
+			}, nil
+		case "sslcert", "disable":
+			return Detection{
+				Platform: "edgeone",
+				Mode:     ModeManual,
+				Source:   SourceAPI,
+				Meta: map[string]interface{}{
+					"evidence": []string{"edgeone cert mode: " + mode},
+					"mode":     mode,
+					"note":     "未检测到 EdgeOne 免费证书自动续期；如使用腾讯云 SSL 托管自动续费请手动覆盖",
+				},
+			}, nil
 		}
 	}
-	return false, "", false
+	return Detection{}, fmt.Errorf("edgeone no matching domain certificate mode")
 }

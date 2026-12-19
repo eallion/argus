@@ -11,7 +11,7 @@ import { Plus, Trash } from "@phosphor-icons/react";
 import type { Domain, HostNodeForm } from "../types";
 import { domainsApi } from "../api";
 import { toast } from "../toast";
-import { isApexDomain, isRootOrWWW } from "../utils";
+import { isApexDomain } from "../utils";
 import { Modal, ModalFooter } from "./ui";
 
 interface DomainModalProps {
@@ -135,7 +135,6 @@ export function DomainModal({
   const handleHostChange = (value: string) => {
     setHost(value);
     if (!noCheck) setCheckDomain(isApexDomain(value));
-    if (!domain) setIsPinned(isRootOrWWW(value));
   };
 
   const handleCheckSSLChange = (checked: boolean) => {

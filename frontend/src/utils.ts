@@ -42,18 +42,6 @@ export function isApexDomain(input: string): boolean {
   return parts.length === 2;
 }
 
-export function isRootOrWWW(input: string): boolean {
-  if (!input) return false;
-  const host = input
-    .trim()
-    .toLowerCase()
-    .replace(/^(https?:\/\/)/, "")
-    .split("/")[0]
-    .split(":")[0];
-  if (host.startsWith("www.")) return isApexDomain(host.slice(4));
-  return isApexDomain(host);
-}
-
 export function getApexDomain(input: string): string {
   if (!input) return "";
   let host = input
@@ -403,10 +391,6 @@ export function isTargetHealthy(d: Domain, maxDays: number): boolean {
   );
 }
 
-export function getDomainRank(d: Domain): number {
-  return d.is_pinned ? 1 : 0;
-}
-
 export function getUrgency(d: Domain): number {
   if (d.ssl_status === "expired" || (d.ssl_days_left ?? 0) < 0) return -999999;
   if (d.ssl_status === "error") return -999998;
@@ -433,7 +417,12 @@ export interface StatusInfo {
 }
 
 export function sslStatusInfo(dom: Domain): StatusInfo {
-  if (dom.check_ssl === false) return { tone: "neutral", text: "不监控" };
+  if (dom.check_ssl === false) {
+    if (dom.check_domain) {
+      return { tone: "info", text: "仅监控 RDAP" };
+    }
+    return { tone: "neutral", text: "不监控" };
+  }
   if (dom.ssl_status === "expired" || dom.ssl_days_left < 0) {
     return { tone: "error", text: "证书已过期" };
   }

@@ -73,16 +73,16 @@ func NewServer(
 		authLimiter:        newRateLimiter(20, time.Minute),
 	}
 
-	// 存量域名首版迁移：将已有根域名与 www 域名默认标记为置顶（仅执行一次，之后用户可自由取消置顶）
-	if database.GetSetting("default_pin_initialized", "") == "" {
+	// 历史版本会自动置顶根域名与 www 域名；现已统一为仅手动置顶，这里一次性清理旧的自动置顶。
+	if database.GetSetting("auto_pin_removed", "") == "" {
 		if allDoms, err := database.GetAllDomains(); err == nil {
 			for _, d := range allDoms {
-				if checker.IsRootOrWWW(d.Host) {
-					_ = database.UpdateDomainPin(d.ID, true)
+				if d.IsPinned && checker.IsRootOrWWW(d.Host) {
+					_ = database.UpdateDomainPin(d.ID, false)
 				}
 			}
 		}
-		_ = database.SetSetting("default_pin_initialized", "1")
+		_ = database.SetSetting("auto_pin_removed", "1")
 	}
 
 	s.routes()
@@ -1768,7 +1768,6 @@ func (s *Server) handleBatchImportDomains(w http.ResponseWriter, r *http.Request
 		}
 		seen[host] = true
 
-		isPinned := checker.IsRootOrWWW(host)
 		checkSSL := true
 		checkDomain := false
 		switch req.Mode {
@@ -1789,7 +1788,6 @@ func (s *Server) handleBatchImportDomains(w http.ResponseWriter, r *http.Request
 			Port:        port,
 			CheckSSL:    &bCheckSSL,
 			CheckDomain: checkDomain,
-			IsPinned:    isPinned,
 		})
 	}
 
@@ -2682,7 +2680,6 @@ func (s *Server) executeDNSSync(
 			Port:         port,
 			CheckSSL:     &bCheckSSL,
 			CheckDomain:  domCheckDomain,
-			IsPinned:     checker.IsRootOrWWW(dom),
 			Source:       "dns_sync",
 			SyncConfigID: syncConfigID,
 		})

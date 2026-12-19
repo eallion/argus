@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   Badge,
   Button,
@@ -14,6 +21,9 @@ import type { BadgeVariant } from "@cloudflare/kumo";
 import {
   ArrowLeft,
   ArrowsClockwise,
+  ArrowsDownUp,
+  CaretDown,
+  CaretUp,
   Bell,
   BellSlash,
   CaretRight,
@@ -46,7 +56,6 @@ import {
   formatDateTime,
   formatTimeAgo,
   getApexDomain,
-  getDomainRank,
   getPinnedApexDomains,
   getUrgency,
   isTargetHealthy,
@@ -223,6 +232,419 @@ function platformSourceLabel(source?: string): string {
   }
 }
 
+interface HostBadgeSpec {
+  key: string;
+  label: ReactNode;
+  title?: string;
+  variant: BadgeVariant;
+  icon?: ReactNode;
+}
+
+const HOST_CELL_GAP = 6; // gap-1.5
+const HOST_DOMAIN_MAX = 288; // 18rem
+
+function HostTargetCell({
+  dom,
+  targetUrl,
+  multiNode,
+  onTogglePin,
+}: {
+  dom: Domain;
+  targetUrl: string;
+  multiNode: boolean;
+  onTogglePin: () => void;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const pinMeasureRef = useRef<HTMLSpanElement>(null);
+  const portMeasureRef = useRef<HTMLSpanElement>(null);
+  const platformMeasureRef = useRef<HTMLSpanElement>(null);
+  const moreMeasureRef = useRef<HTMLSpanElement>(null);
+  const domainMinMeasureRef = useRef<HTMLSpanElement>(null);
+  const domainFullMeasureRef = useRef<HTMLSpanElement>(null);
+  const badgeMeasureRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const [visibleCount, setVisibleCount] = useState(0);
+  const [domainMax, setDomainMax] = useState(HOST_DOMAIN_MAX);
+
+  const badges: HostBadgeSpec[] = [];
+  if (dom.check_ssl !== false && dom.multi_host) {
+    badges.push({
+      key: "multi_host",
+      label: "多主机",
+      title: "已启用多主机模式，按节点分别检测证书",
+      variant: "purple",
+    });
+  }
+  if (dom.check_ssl !== false && !dom.multi_host && multiNode) {
+    badges.push({
+      key: "multi_node",
+      label: "多节点",
+      title: "解析到多个节点，按节点分别检测证书",
+      variant: "blue",
+    });
+  }
+  if (dom.cron_spec) {
+    badges.push({
+      key: "cron",
+      label: `计划: ${dom.cron_spec}`,
+      title: `独立巡检计划: ${dom.cron_spec}`,
+      variant: "purple",
+    });
+  }
+  if (dom.notify_disabled) {
+    badges.push({
+      key: "notify_disabled",
+      label: "免打扰",
+      title: "已关闭此目标的告警通知",
+      variant: "neutral",
+      icon: <BellSlash size={11} />,
+    });
+  }
+  if (dom.sync_pending_delete) {
+    badges.push({
+      key: "pending_delete",
+      label: "待删除",
+      title: "DNS 记录已缺失，等待下次同步确认或宽限期后删除；期间不发通知",
+      variant: "error",
+    });
+  }
+  if (dom.renewal_mode === "auto") {
+    badges.push({
+      key: "renewal_auto",
+      label: `自动续期 · ${dom.renewal_platform || "平台"}`,
+      title: `由 ${dom.renewal_platform || "平台"} 自动续期；仅在续期失败窗口告警`,
+      variant: "success",
+    });
+  }
+  if (dom.renewal_error) {
+    badges.push({
+      key: "renewal_error",
+      label: "续期凭据无权限",
+      title: dom.renewal_error,
+      variant: "error",
+    });
+  }
+
+  const badgeSignature = badges.map((b) => b.key).join("|");
+  const platformVariant: BadgeVariant =
+    dom.platform_source === "manual"
+      ? "info"
+      : dom.platform_source === "private"
+        ? "warning"
+        : "neutral";
+  const platformTitle = `${platformSourceLabel(dom.platform_source)}${
+    dom.platform_detail ? ` · ${dom.platform_detail}` : ""
+  }`;
+  const hasPort = !!dom.port && dom.port !== "443";
+
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const measure = () => {
+      const available = container.clientWidth;
+      if (available <= 0) return;
+
+      const pinW = pinMeasureRef.current?.offsetWidth ?? 0;
+      const portW = portMeasureRef.current?.offsetWidth ?? 0;
+      const platformW = platformMeasureRef.current?.offsetWidth ?? 0;
+      const moreW = moreMeasureRef.current?.offsetWidth ?? 0;
+      const minDomain = domainMinMeasureRef.current?.offsetWidth ?? 56;
+      const fullDomain = domainFullMeasureRef.current?.offsetWidth ?? 0;
+      const domainFloor = Math.min(minDomain, fullDomain || minDomain);
+      const widths = badges.map(
+        (_, i) => badgeMeasureRefs.current[i]?.offsetWidth ?? 0,
+      );
+
+      const baseItems = 1 + 1 + (hasPort ? 1 : 0) + (dom.platform_name ? 1 : 0);
+      const baseWidth = pinW + portW + platformW;
+
+      let chosen = 0;
+      let chosenDomain = minDomain;
+      for (let v = badges.length; v >= 0; v--) {
+        const hidden = v < badges.length;
+        const items = baseItems + v + (hidden ? 1 : 0);
+        const gaps = Math.max(0, items - 1) * HOST_CELL_GAP;
+        const used =
+          baseWidth +
+          gaps +
+          (hidden ? moreW : 0) +
+          widths.slice(0, v).reduce((sum, w) => sum + w, 0);
+        const domain = available - used - 2;
+        if (domain >= domainFloor) {
+          chosen = v;
+          chosenDomain = Math.min(HOST_DOMAIN_MAX, Math.max(domainFloor, domain));
+          break;
+        }
+        chosen = 0;
+        chosenDomain = Math.max(
+          domainFloor,
+          Math.min(HOST_DOMAIN_MAX, domain),
+        );
+      }
+
+      setVisibleCount((prev) => (prev === chosen ? prev : chosen));
+      setDomainMax((prev) =>
+        Math.abs(prev - chosenDomain) < 1 ? prev : chosenDomain,
+      );
+    };
+
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(container);
+    return () => ro.disconnect();
+  }, [
+    dom.host,
+    dom.port,
+    dom.platform_name,
+    dom.platform_source,
+    dom.platform_detail,
+    dom.is_pinned,
+    dom.cron_spec,
+    dom.renewal_platform,
+    dom.renewal_error,
+    dom.notify_disabled,
+    dom.sync_pending_delete,
+    dom.check_ssl,
+    dom.multi_host,
+    dom.renewal_mode,
+    hasPort,
+    multiNode,
+    badgeSignature,
+  ]);
+
+  const hiddenBadges = badges.slice(visibleCount);
+  const moreTitle = hiddenBadges
+    .map((b) => b.title || String(b.label))
+    .join("\n");
+
+  return (
+    <div
+      ref={containerRef}
+      className="relative flex flex-nowrap items-center gap-1.5 overflow-hidden whitespace-nowrap"
+    >
+      <Button
+        variant="ghost"
+        shape="square"
+        size="xs"
+        icon={
+          <Star
+            size={14}
+            weight={dom.is_pinned ? "fill" : "regular"}
+            className={dom.is_pinned ? "text-kumo-warning" : ""}
+          />
+        }
+        aria-label={dom.is_pinned ? "取消置顶目标" : "置顶目标"}
+        title={dom.is_pinned ? "已置顶（点击取消置顶）" : "点击置顶此监控目标"}
+        onClick={onTogglePin}
+      />
+      <a
+        href={targetUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        title={dom.host}
+        style={{ maxWidth: `${domainMax}px` }}
+        className="min-w-0 shrink truncate font-mono text-base font-medium text-kumo-link hover:underline"
+      >
+        {dom.host}
+      </a>
+      {hasPort && <Badge variant="neutral">:{dom.port}</Badge>}
+      {dom.platform_name && (
+        <span title={platformTitle}>
+          <Badge variant={platformVariant}>{dom.platform_name}</Badge>
+        </span>
+      )}
+      {badges.slice(0, visibleCount).map((b) => (
+        <span key={b.key} title={b.title}>
+          <Badge variant={b.variant} icon={b.icon}>
+            {b.label}
+          </Badge>
+        </span>
+      ))}
+      {hiddenBadges.length > 0 && (
+        <span title={moreTitle}>
+          <Badge variant="neutral">更多</Badge>
+        </span>
+      )}
+
+      <div
+        aria-hidden
+        className="pointer-events-none invisible absolute left-0 top-0 flex w-max items-center gap-1.5 whitespace-nowrap"
+      >
+        <span ref={pinMeasureRef}>
+          <Button
+            variant="ghost"
+            shape="square"
+            size="xs"
+            icon={<Star size={14} />}
+            aria-label="置顶目标"
+            title="置顶目标"
+          />
+        </span>
+        {hasPort && (
+          <span ref={portMeasureRef}>
+            <Badge variant="neutral">:{dom.port}</Badge>
+          </span>
+        )}
+        {dom.platform_name && (
+          <span ref={platformMeasureRef}>
+            <Badge variant={platformVariant}>{dom.platform_name}</Badge>
+          </span>
+        )}
+        {badges.map((b, i) => (
+          <span
+            key={b.key}
+            ref={(el) => {
+              badgeMeasureRefs.current[i] = el;
+            }}
+          >
+            <Badge variant={b.variant} icon={b.icon}>
+              {b.label}
+            </Badge>
+          </span>
+        ))}
+        <span ref={moreMeasureRef}>
+          <Badge variant="neutral">更多</Badge>
+        </span>
+        <span
+          ref={domainFullMeasureRef}
+          className="font-mono text-base font-medium"
+        >
+          {dom.host}
+        </span>
+        <span ref={domainMinMeasureRef} className="font-mono text-base font-medium">
+          asdfs…
+        </span>
+      </div>
+    </div>
+  );
+}
+
+type SortDir = "asc" | "desc";
+type GroupSortKey = "apex" | "rdap";
+type DomainSortKey = "host" | "ssl";
+
+interface SortState<K extends string> {
+  key: K;
+  dir: SortDir;
+}
+
+function nextSortState<K extends string>(
+  current: SortState<K> | null,
+  key: K,
+): SortState<K> {
+  if (!current || current.key !== key) return { key, dir: "asc" };
+  return { key, dir: current.dir === "asc" ? "desc" : "asc" };
+}
+
+function SortIndicator({ active, dir }: { active: boolean; dir?: SortDir }) {
+  if (!active) {
+    return <ArrowsDownUp size={12} className="opacity-40" />;
+  }
+  return dir === "asc" ? <CaretUp size={12} /> : <CaretDown size={12} />;
+}
+
+function isUnmonitoredTarget(d: Domain): boolean {
+  return d.check_ssl === false && !d.check_domain;
+}
+
+function sslSortRank(d: Domain): number | null {
+  if (d.check_ssl === false) return null;
+  if (d.ssl_status === "expired" || (d.ssl_days_left ?? 0) < 0) {
+    return -1000000;
+  }
+  if (d.ssl_status === "error") return -999999;
+  if (d.ssl_status === "pending") return null;
+  if (typeof d.ssl_days_left === "number") return d.ssl_days_left;
+  return null;
+}
+
+function rdapSortRank(d: Domain | null | undefined): number | null {
+  if (!d || !d.check_domain) return null;
+  if (d.domain_status === "pending") return null;
+  if (typeof d.domain_days_left === "number") return d.domain_days_left;
+  return null;
+}
+
+function compareNullable(
+  a: number | null,
+  b: number | null,
+  dir: SortDir,
+): number {
+  if (a === null && b === null) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  if (a === b) return 0;
+  const cmp = a < b ? -1 : 1;
+  return dir === "asc" ? cmp : -cmp;
+}
+
+function compareText(a: string, b: string, dir: SortDir): number {
+  const cmp = a.localeCompare(b);
+  return dir === "asc" ? cmp : -cmp;
+}
+
+function compareGroupRows(
+  a: DomainGroup,
+  b: DomainGroup,
+  sort: SortState<GroupSortKey> | null,
+  filter: FilterName,
+): number {
+  // Pinned groups always stay on top regardless of the active sort column.
+  if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+  if (sort) {
+    if (sort.key === "apex") {
+      const cmp = compareText(a.apex, b.apex, sort.dir);
+      return cmp !== 0 ? cmp : a.apex.localeCompare(b.apex);
+    }
+    const cmp = compareNullable(
+      rdapSortRank(a.domainTarget),
+      rdapSortRank(b.domainTarget),
+      sort.dir,
+    );
+    if (cmp !== 0) return cmp;
+    return a.apex.localeCompare(b.apex);
+  }
+  if (filter === "warning") {
+    const aMin =
+      typeof a.minSslDaysLeft === "number" ? a.minSslDaysLeft : 999999;
+    const bMin =
+      typeof b.minSslDaysLeft === "number" ? b.minSslDaysLeft : 999999;
+    if (aMin !== bMin) return aMin - bMin;
+    return a.apex.localeCompare(b.apex);
+  }
+  if (a.hasWarning !== b.hasWarning) return a.hasWarning ? -1 : 1;
+  return a.apex.localeCompare(b.apex);
+}
+
+function compareDomainRows(
+  a: Domain,
+  b: Domain,
+  sort: SortState<DomainSortKey> | null,
+  filter: FilterName,
+): number {
+  // Pinned targets always stay on top regardless of the active sort column.
+  if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
+  if (sort) {
+    if (sort.key === "host") {
+      const cmp = compareText(a.host, b.host, sort.dir);
+      return cmp !== 0 ? cmp : a.id - b.id;
+    }
+    const cmp = compareNullable(sslSortRank(a), sslSortRank(b), sort.dir);
+    if (cmp !== 0) return cmp;
+    return a.host.localeCompare(b.host);
+  }
+  if (filter === "warning") {
+    const diff = getUrgency(a) - getUrgency(b);
+    if (diff !== 0) return diff;
+    return a.host.localeCompare(b.host);
+  }
+  // Default: unmonitored targets (neither SSL nor RDAP) go last, then alphabetical.
+  const aUnmon = isUnmonitoredTarget(a);
+  const bUnmon = isUnmonitoredTarget(b);
+  if (aUnmon !== bUnmon) return aUnmon ? 1 : -1;
+  return a.host.localeCompare(b.host);
+}
+
 function SharedCertBadge({
   bucket,
   fp,
@@ -310,6 +732,12 @@ export function Dashboard(props: DashboardProps) {
   } = props;
 
   const [viewMode, setViewMode] = useState<ViewMode>("groups");
+  const [groupSort, setGroupSort] = useState<SortState<GroupSortKey> | null>(
+    null,
+  );
+  const [domainSort, setDomainSort] = useState<SortState<DomainSortKey> | null>(
+    null,
+  );
   const [currentApex, setCurrentApex] = useState("");
   const [activeFilter, setActiveFilter] = useState<FilterName>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -373,24 +801,9 @@ export function Dashboard(props: DashboardProps) {
       if (activeFilter === "healthy") return !g.hasWarning && g.hasHealthy;
       return true;
     });
-    if (activeFilter === "warning") {
-      currentGroups.sort((a, b) => {
-        const aMin =
-          typeof a.minSslDaysLeft === "number" ? a.minSslDaysLeft : 999999;
-        const bMin =
-          typeof b.minSslDaysLeft === "number" ? b.minSslDaysLeft : 999999;
-        if (aMin !== bMin) return aMin - bMin;
-        return a.apex.localeCompare(b.apex);
-      });
-    } else {
-      currentGroups.sort((a, b) => {
-        if (a.isPinned && !b.isPinned) return -1;
-        if (!a.isPinned && b.isPinned) return 1;
-        if (a.hasWarning && !b.hasWarning) return -1;
-        if (!a.hasWarning && b.hasWarning) return 1;
-        return a.apex.localeCompare(b.apex);
-      });
-    }
+    currentGroups.sort((a, b) =>
+      compareGroupRows(a, b, groupSort, activeFilter),
+    );
     totalCount = currentGroups.length;
     const start = (page - 1) * pageSize;
     pageItems = currentGroups.slice(start, start + pageSize);
@@ -414,28 +827,9 @@ export function Dashboard(props: DashboardProps) {
       return true;
     });
 
-    if (activeFilter === "warning") {
-      currentDomains.sort((a, b) => {
-        const diff = getUrgency(a) - getUrgency(b);
-        if (diff !== 0) return diff;
-        return a.host.localeCompare(b.host);
-      });
-    } else if (viewMode === "subdomains") {
-      currentDomains.sort((a, b) => {
-        const rankDiff = getDomainRank(b) - getDomainRank(a);
-        if (rankDiff !== 0) return rankDiff;
-        const isARoot = a.host.toLowerCase() === currentApex.toLowerCase() ? 1 : 0;
-        const isBRoot = b.host.toLowerCase() === currentApex.toLowerCase() ? 1 : 0;
-        if (isBRoot !== isARoot) return isBRoot - isARoot;
-        return a.id - b.id;
-      });
-    } else {
-      currentDomains.sort((a, b) => {
-        const rankDiff = getDomainRank(b) - getDomainRank(a);
-        if (rankDiff !== 0) return rankDiff;
-        return a.id - b.id;
-      });
-    }
+    currentDomains.sort((a, b) =>
+      compareDomainRows(a, b, domainSort, activeFilter),
+    );
     totalCount = currentDomains.length;
     const start = (page - 1) * pageSize;
     pageItems = currentDomains.slice(start, start + pageSize);
@@ -467,27 +861,16 @@ export function Dashboard(props: DashboardProps) {
         (d) =>
           (getApexDomain(d.host) || d.host).toLowerCase() === apex,
       );
-      listForPage.sort((a, b) => {
-        const rankDiff = getDomainRank(b) - getDomainRank(a);
-        if (rankDiff !== 0) return rankDiff;
-        const isARoot = a.host.toLowerCase() === apex ? 1 : 0;
-        const isBRoot = b.host.toLowerCase() === apex ? 1 : 0;
-        if (isBRoot !== isARoot) return isBRoot - isARoot;
-        return a.id - b.id;
-      });
     } else {
-      listForPage = [...domains].sort((a, b) => {
-        const rankDiff = getDomainRank(b) - getDomainRank(a);
-        if (rankDiff !== 0) return rankDiff;
-        return a.id - b.id;
-      });
+      listForPage = [...domains];
     }
+    listForPage.sort((a, b) => compareDomainRows(a, b, domainSort, "all"));
     const idx = listForPage.findIndex((d) => d.id === jumpRequest.domainId);
     setPage(
       idx >= 0 ? Math.floor(idx / pageSizeRef.current) + 1 : 1,
     );
     setHighlightId(target.id);
-  }, [jumpRequest, domains]);
+  }, [jumpRequest, domains, domainSort]);
 
   // Scroll to and flash highlighted row after render
   useEffect(() => {
@@ -649,6 +1032,16 @@ export function Dashboard(props: DashboardProps) {
     } catch {
       // handled centrally
     }
+  };
+
+  const toggleGroupSort = (key: GroupSortKey) => {
+    setGroupSort((current) => nextSortState(current, key));
+    setPage(1);
+  };
+
+  const toggleDomainSort = (key: DomainSortKey) => {
+    setDomainSort((current) => nextSortState(current, key));
+    setPage(1);
   };
 
   const themeIcon =
@@ -997,26 +1390,110 @@ export function Dashboard(props: DashboardProps) {
           >
             <Table
               layout={viewMode === "groups" ? "auto" : "fixed"}
-              className={viewMode === "groups" ? undefined : "min-w-[860px]"}
+              className={viewMode === "groups" ? undefined : "min-w-[900px]"}
             >
               <Table.Header>
                 <Table.Row>
                   {viewMode === "groups" ? (
                     <>
-                      <Table.Head>主域名 (Apex Domain)</Table.Head>
-                      <Table.Head>域名注册到期 (RDAP)</Table.Head>
+                      <Table.Head
+                        aria-sort={
+                          groupSort?.key === "apex"
+                            ? groupSort.dir === "asc"
+                              ? "ascending"
+                              : "descending"
+                            : "none"
+                        }
+                      >
+                        <button
+                          type="button"
+                          onClick={() => toggleGroupSort("apex")}
+                          title="点击按主域名排序"
+                          className="inline-flex items-center gap-1 whitespace-nowrap hover:text-kumo-strong"
+                        >
+                          主域名 (Apex Domain)
+                          <SortIndicator
+                            active={groupSort?.key === "apex"}
+                            dir={groupSort?.dir}
+                          />
+                        </button>
+                      </Table.Head>
+                      <Table.Head
+                        aria-sort={
+                          groupSort?.key === "rdap"
+                            ? groupSort.dir === "asc"
+                              ? "ascending"
+                              : "descending"
+                            : "none"
+                        }
+                      >
+                        <button
+                          type="button"
+                          onClick={() => toggleGroupSort("rdap")}
+                          title="点击按域名注册到期时间排序"
+                          className="inline-flex items-center gap-1 whitespace-nowrap hover:text-kumo-strong"
+                        >
+                          域名注册到期 (RDAP)
+                          <SortIndicator
+                            active={groupSort?.key === "rdap"}
+                            dir={groupSort?.dir}
+                          />
+                        </button>
+                      </Table.Head>
                       <Table.Head>子域名监控概况</Table.Head>
                       <Table.Head>最近巡检时间</Table.Head>
                       <Table.Head className="text-right">操作</Table.Head>
                     </>
                   ) : (
                     <>
-                      <Table.Head className="w-[33%]">
-                        {viewMode === "subdomains"
-                          ? "监控目标 (子域名 / 根域名)"
-                          : "监控目标 (Host)"}
+                      <Table.Head
+                        className="w-[33%]"
+                        aria-sort={
+                          domainSort?.key === "host"
+                            ? domainSort.dir === "asc"
+                              ? "ascending"
+                              : "descending"
+                            : "none"
+                        }
+                      >
+                        <button
+                          type="button"
+                          onClick={() => toggleDomainSort("host")}
+                          title="点击按监控目标名称排序"
+                          className="inline-flex items-center gap-1 whitespace-nowrap hover:text-kumo-strong"
+                        >
+                          {viewMode === "subdomains"
+                            ? "监控目标 (子域名 / 根域名)"
+                            : "监控目标 (Host)"}
+                          <SortIndicator
+                            active={domainSort?.key === "host"}
+                            dir={domainSort?.dir}
+                          />
+                        </button>
                       </Table.Head>
-                      <Table.Head className="w-[39%]">SSL 证书有效期</Table.Head>
+                      <Table.Head
+                        className="w-[39%]"
+                        aria-sort={
+                          domainSort?.key === "ssl"
+                            ? domainSort.dir === "asc"
+                              ? "ascending"
+                              : "descending"
+                            : "none"
+                        }
+                      >
+                        <button
+                          type="button"
+                          onClick={() => toggleDomainSort("ssl")}
+                          title="点击按 SSL 证书有效期排序"
+                          className="inline-flex items-center gap-1 whitespace-nowrap hover:text-kumo-strong"
+                        >
+                          SSL 证书有效期
+                          <SortIndicator
+                            active={domainSort?.key === "ssl"}
+                            dir={domainSort?.dir}
+                          />
+                        </button>
+                      </Table.Head>
                       <Table.Head className="w-[12%]">最近巡检时间</Table.Head>
                       <Table.Head className="w-[16%] text-right">操作</Table.Head>
                     </>
@@ -1273,111 +1750,15 @@ export function Dashboard(props: DashboardProps) {
                     const sslErrorTip = dom.ssl_error
                       ? `失败原因: ${dom.ssl_error}`
                       : undefined;
-                    const hasSecondaryBadges =
-                      (dom.check_ssl !== false && dom.multi_host) ||
-                      (dom.check_ssl !== false &&
-                        !dom.multi_host &&
-                        nodes.length > 1) ||
-                      !!dom.cron_spec ||
-                      dom.notify_disabled ||
-                      dom.sync_pending_delete ||
-                      dom.renewal_mode === "auto" ||
-                      !!dom.renewal_error;
                     return (
                       <Table.Row key={dom.id} data-domain-id={dom.id}>
                         <Table.Cell>
-                          <div className="flex flex-col gap-1.5">
-                            <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
-                              <Button
-                                variant="ghost"
-                                shape="square"
-                                size="xs"
-                                icon={
-                                  <Star
-                                    size={14}
-                                    weight={dom.is_pinned ? "fill" : "regular"}
-                                    className={
-                                      dom.is_pinned ? "text-kumo-warning" : ""
-                                    }
-                                  />
-                                }
-                                aria-label={
-                                  dom.is_pinned ? "取消置顶目标" : "置顶目标"
-                                }
-                                title={
-                                  dom.is_pinned
-                                    ? "已置顶（点击取消置顶）"
-                                    : "点击置顶此监控目标"
-                                }
-                                onClick={() => void handleTogglePinDomain(dom)}
-                              />
-                              <a
-                                href={targetUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                title={dom.host}
-                                className="min-w-0 max-w-[18rem] truncate font-mono text-base font-medium text-kumo-link hover:underline"
-                              >
-                                {dom.host}
-                              </a>
-                              {dom.port && dom.port !== "443" && (
-                                <Badge variant="neutral">:{dom.port}</Badge>
-                              )}
-                              {dom.platform_name && (
-                                <span title={`${platformSourceLabel(dom.platform_source)}${dom.platform_detail ? ` · ${dom.platform_detail}` : ""}`}>
-                                  <Badge variant={dom.platform_source === "manual" ? "info" : dom.platform_source === "private" ? "warning" : "neutral"}>
-                                    {dom.platform_name}
-                                  </Badge>
-                                </span>
-                              )}
-                            </div>
-                            {hasSecondaryBadges && (
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                {dom.check_ssl !== false && dom.multi_host && (
-                                  <Badge variant="purple">
-                                    多主机
-                                  </Badge>
-                                )}
-                                {dom.check_ssl !== false &&
-                                  !dom.multi_host &&
-                                  nodes.length > 1 && (
-                                    <Badge variant="blue">
-                                      多节点
-                                    </Badge>
-                                  )}
-                                {dom.cron_spec && (
-                                  <Badge variant="purple">
-                                    计划: {dom.cron_spec}
-                                  </Badge>
-                                )}
-                                {dom.notify_disabled && (
-                                  <Badge
-                                    variant="neutral"
-                                    icon={<BellSlash size={11} />}
-                                  >
-                                    免打扰
-                                  </Badge>
-                                )}
-                                {dom.sync_pending_delete && (
-                                  <span title="DNS 记录已缺失，等待下次同步确认或宽限期后删除；期间不发通知">
-                                    <Badge variant="error">待删除</Badge>
-                                  </span>
-                                )}
-                                {dom.renewal_mode === "auto" && (
-                                  <span title={`由 ${dom.renewal_platform || "平台"} 自动续期；仅在续期失败窗口告警`}>
-                                    <Badge variant="success">
-                                      自动续期 · {dom.renewal_platform || "平台"}
-                                    </Badge>
-                                  </span>
-                                )}
-                                {dom.renewal_error && (
-                                  <span title={dom.renewal_error}>
-                                    <Badge variant="error">续期凭据无权限</Badge>
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                          </div>
+                          <HostTargetCell
+                            dom={dom}
+                            targetUrl={targetUrl}
+                            multiNode={nodes.length > 1}
+                            onTogglePin={() => void handleTogglePinDomain(dom)}
+                          />
                         </Table.Cell>
                         <Table.Cell>
                           <div className="flex flex-col gap-1.5">

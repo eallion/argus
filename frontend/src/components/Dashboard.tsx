@@ -452,19 +452,19 @@ function HostTargetCell({
       </a>
       {hasPort && <Badge variant="neutral">:{dom.port}</Badge>}
       {dom.platform_name && (
-        <span title={platformTitle}>
+        <span title={platformTitle} className="inline-flex items-center">
           <Badge variant={platformVariant}>{dom.platform_name}</Badge>
         </span>
       )}
       {badges.slice(0, visibleCount).map((b) => (
-        <span key={b.key} title={b.title}>
+        <span key={b.key} title={b.title} className="inline-flex items-center">
           <Badge variant={b.variant} icon={b.icon}>
             {b.label}
           </Badge>
         </span>
       ))}
       {hiddenBadges.length > 0 && (
-        <span title={moreTitle}>
+        <span title={moreTitle} className="inline-flex items-center">
           <Badge variant="neutral">更多</Badge>
         </span>
       )}
@@ -2039,7 +2039,10 @@ export function Dashboard(props: DashboardProps) {
                                 ? "NS 厂商"
                                 : platformSourceLabel(apexTarget?.platform_source);
                               return (
-                                <span title={`${sourceLabel}${detail ? ` · ${detail}` : ""}`}>
+                                <span
+                                  title={`${sourceLabel}${detail ? ` · ${detail}` : ""}`}
+                                  className="inline-flex items-center"
+                                >
                                   <Badge variant="neutral">{nsName}</Badge>
                                 </span>
                               );
@@ -2052,7 +2055,10 @@ export function Dashboard(props: DashboardProps) {
                           </div>
                         </Table.Cell>
                         <Table.Cell>
-                          <span title={expiryTitle || undefined}>
+                          <span
+                            title={expiryTitle || undefined}
+                            className="inline-flex items-center"
+                          >
                             <Badge variant={badgeVariant(expiry.tone)}>
                               {expiry.text}
                             </Badge>
@@ -2193,7 +2199,10 @@ export function Dashboard(props: DashboardProps) {
                         <Table.Cell>
                           <div className="flex flex-col gap-1.5">
                             <div className="flex flex-nowrap items-center gap-2 whitespace-nowrap">
-                              <span title={sslErrorTip}>
+                              <span
+                                title={sslErrorTip}
+                                className="inline-flex items-center"
+                              >
                                 <Badge
                                   variant={badgeVariant(sslInfo.tone)}
                                   icon={

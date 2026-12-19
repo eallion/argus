@@ -310,7 +310,19 @@ func asnQueryName(ip net.IP) string {
 	return strings.Join(parts, ".") + ".origin6.asn.cymru.com"
 }
 
+var cgnatIPv4 = &net.IPNet{
+	IP:   net.IPv4(100, 64, 0, 0),
+	Mask: net.CIDRMask(10, 32),
+}
+
 func isPrivateIP(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	// Tailscale 与 RFC 6598 共享地址空间使用 100.64.0.0/10。
+	if v4 := ip.To4(); v4 != nil && cgnatIPv4.Contains(v4) {
+		return true
+	}
 	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified()
 }
 

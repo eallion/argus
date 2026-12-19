@@ -686,7 +686,7 @@ export function Dashboard(props: DashboardProps) {
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <Button
               variant="secondary"
               size="sm"
@@ -717,7 +717,7 @@ export function Dashboard(props: DashboardProps) {
             <Button
               variant="ghost"
               shape="square"
-              size="sm"
+              size="base"
               icon={themeIcon}
               aria-label="切换外观主题"
               title={themeTitle}
@@ -727,8 +727,8 @@ export function Dashboard(props: DashboardProps) {
               <Button
                 variant="ghost"
                 shape="square"
-                size="sm"
-                icon={<Bell size={17} />}
+                size="base"
+                icon={<Bell size={20} weight="fill" />}
                 aria-label="系统消息中心"
                 title="系统消息中心"
                 onClick={onOpenNotifications}
@@ -736,7 +736,7 @@ export function Dashboard(props: DashboardProps) {
               {unreadCount > 0 && (
                 <Badge
                   variant="error"
-                  className="pointer-events-none absolute -right-1 -top-1 h-4 min-w-4 justify-center px-1 text-[10px] leading-none"
+                  className="pointer-events-none absolute -right-1.5 -top-1.5 h-5 min-w-5 justify-center rounded-full bg-red-600 !text-white px-1 text-[11px] font-semibold leading-none ring-2 ring-kumo-base"
                 >
                   {unreadCount > 99 ? "99+" : unreadCount}
                 </Badge>
@@ -745,8 +745,8 @@ export function Dashboard(props: DashboardProps) {
             <Button
               variant="ghost"
               shape="square"
-              size="sm"
-              icon={<GearSix size={17} />}
+              size="base"
+              icon={<GearSix size={20} />}
               aria-label="系统设置与安全"
               title="系统设置与安全"
               onClick={() => onOpenSettings("general")}
@@ -757,15 +757,15 @@ export function Dashboard(props: DashboardProps) {
               rel="noopener noreferrer"
               title="GitHub 仓库"
               aria-label="GitHub 仓库"
-              className="inline-flex size-6.5 items-center justify-center rounded-md text-kumo-default hover:bg-kumo-tint"
+              className="inline-flex size-9 items-center justify-center rounded-lg text-kumo-default hover:bg-kumo-tint"
             >
-              <GithubLogo size={17} />
+              <GithubLogo size={20} />
             </a>
             <Button
               variant="ghost"
               shape="square"
-              size="sm"
-              icon={<ArrowLeft size={17} className="rotate-180" />}
+              size="base"
+              icon={<ArrowLeft size={20} className="rotate-180" />}
               aria-label="退出登录"
               title="退出登录"
               onClick={onLogout}

@@ -467,10 +467,10 @@ export function DomainModal({
             </Button>
           </div>
           <div className="flex items-center gap-2">
-            <Button type="button" variant="secondary" onClick={onClose}>
+            <Button type="button" variant="secondary" size="sm" onClick={onClose}>
               取消
             </Button>
-            <Button type="submit" variant="primary" loading={saving}>
+            <Button type="submit" variant="primary" size="sm" loading={saving}>
               保存
             </Button>
           </div>

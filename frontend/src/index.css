@@ -23,16 +23,3 @@
 .argus-row-flash {
   animation: argus-row-flash 1.8s ease-out;
 }
-
-/* Unified button metrics across all pages: width stays content-driven, height is constant. */
-button,
-[role="button"] {
-  width: auto;
-  min-height: 2.25rem;
-}
-
-button[class*="h-"],
-button:not([class]),
-[role="button"][class*="h-"] {
-  height: 2.25rem;
-}

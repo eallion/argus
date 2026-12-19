@@ -995,7 +995,10 @@ export function Dashboard(props: DashboardProps) {
             aria-label="监控目标列表"
             tabIndex={0}
           >
-            <Table>
+            <Table
+              layout={viewMode === "groups" ? "auto" : "fixed"}
+              className={viewMode === "groups" ? undefined : "min-w-[860px]"}
+            >
               <Table.Header>
                 <Table.Row>
                   {viewMode === "groups" ? (
@@ -1008,14 +1011,14 @@ export function Dashboard(props: DashboardProps) {
                     </>
                   ) : (
                     <>
-                      <Table.Head>
+                      <Table.Head className="w-[30%]">
                         {viewMode === "subdomains"
                           ? "监控目标 (子域名 / 根域名)"
                           : "监控目标 (Host)"}
                       </Table.Head>
-                      <Table.Head>SSL 证书有效期</Table.Head>
-                      <Table.Head>最近巡检时间</Table.Head>
-                      <Table.Head className="text-right">操作</Table.Head>
+                      <Table.Head className="w-[41%]">SSL 证书有效期</Table.Head>
+                      <Table.Head className="w-[12%]">最近巡检时间</Table.Head>
+                      <Table.Head className="w-[17%] text-right">操作</Table.Head>
                     </>
                   )}
                 </Table.Row>
@@ -1272,7 +1275,7 @@ export function Dashboard(props: DashboardProps) {
                       : undefined;
                     return (
                       <Table.Row key={dom.id} data-domain-id={dom.id}>
-                        <Table.Cell className="max-w-[24rem]">
+                        <Table.Cell>
                           <div className="flex flex-wrap items-center gap-1.5">
                             <Button
                               variant="ghost"
@@ -1302,7 +1305,7 @@ export function Dashboard(props: DashboardProps) {
                               target="_blank"
                               rel="noopener noreferrer"
                               title={dom.host}
-                              className="block max-w-[20rem] truncate font-mono text-base font-medium text-kumo-link hover:underline"
+                              className="block max-w-[18rem] truncate font-mono text-base font-medium text-kumo-link hover:underline"
                             >
                               {dom.host}
                             </a>
@@ -1360,9 +1363,9 @@ export function Dashboard(props: DashboardProps) {
                             )}
                           </div>
                         </Table.Cell>
-                        <Table.Cell className="whitespace-nowrap">
+                        <Table.Cell>
                           <div className="flex flex-col gap-1.5">
-                            <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
+                            <div className="flex flex-nowrap items-center gap-2 whitespace-nowrap">
                               <span title={sslErrorTip}>
                                 <Badge
                                   variant={badgeVariant(sslInfo.tone)}
@@ -1383,33 +1386,33 @@ export function Dashboard(props: DashboardProps) {
                                   证书已变更
                                 </Badge>
                               )}
+                              {dom.check_ssl !== false &&
+                                (dom.ssl_issuer || fp) && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onOpenCert({
+                                          fp,
+                                          domainId: dom.id,
+                                        })
+                                      }
+                                      title={issuerTip}
+                                      className="max-w-56 truncate whitespace-nowrap text-left text-xs text-kumo-link underline decoration-dotted underline-offset-2 hover:decoration-solid"
+                                    >
+                                      {issuerText}
+                                    </button>
+                                    <SharedCertBadge
+                                      bucket={bucket}
+                                      fp={fp}
+                                      currentDomainId={dom.id}
+                                      onClick={() =>
+                                        onOpenCert({ fp, domainId: dom.id })
+                                      }
+                                    />
+                                  </>
+                                )}
                             </div>
-                            {dom.check_ssl !== false &&
-                              (dom.ssl_issuer || fp) && (
-                                <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      onOpenCert({
-                                        fp,
-                                        domainId: dom.id,
-                                      })
-                                    }
-                                    title={issuerTip}
-                                    className="max-w-56 truncate whitespace-nowrap text-left text-xs text-kumo-link underline decoration-dotted underline-offset-2 hover:decoration-solid"
-                                  >
-                                    {issuerText}
-                                  </button>
-                                  <SharedCertBadge
-                                    bucket={bucket}
-                                    fp={fp}
-                                    currentDomainId={dom.id}
-                                    onClick={() =>
-                                      onOpenCert({ fp, domainId: dom.id })
-                                    }
-                                  />
-                                </div>
-                              )}
 
                             {dom.check_ssl !== false && nodes.length > 0 && (
                               <details className="group">

@@ -73,3 +73,26 @@ func TestUpdateSettings_PanelURLAndNewOptions(t *testing.T) {
 		t.Fatalf("expected 400 for invalid panel URL, got %d", badRec.Code)
 	}
 }
+
+func TestAddDomainAllowsNoCheck(t *testing.T) {
+	database, err := db.InitDB(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	defer database.Close()
+	s := &Server{db: database}
+	body := `{"host":"smtp.example.com","port":"443","check_ssl":false,"check_domain":false}`
+	req := httptest.NewRequest("POST", "/api/domains", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	s.handleAddDomain(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	dom, err := database.GetDomainByID(1)
+	if err != nil {
+		t.Fatalf("GetDomainByID: %v", err)
+	}
+	if dom.CheckSSL || dom.CheckDomain {
+		t.Fatalf("no-check domain should have both checks disabled: %+v", dom)
+	}
+}

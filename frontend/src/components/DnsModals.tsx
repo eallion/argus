@@ -8,7 +8,7 @@ import {
   InputArea,
   Select,
 } from "@cloudflare/kumo";
-import { ShieldCheck } from "@phosphor-icons/react";
+import { Plus, ShieldCheck } from "@phosphor-icons/react";
 import { dnsApi } from "../api";
 import type {
   DNSProviderMeta,
@@ -382,37 +382,28 @@ export function DomainApiModal({
               <span className="text-sm font-medium text-kumo-default">
                 关联 API 凭据 <span className="text-kumo-danger">*</span>
               </span>
-              <button
+              <Button
                 type="button"
-                className="text-xs text-kumo-link underline underline-offset-2"
+                variant="ghost"
+                size="sm"
+                icon={<Plus size={13} />}
                 onClick={() => {
                   if (selectedProvider) onEditProvider(selectedProvider);
                   else onAddProvider();
                 }}
               >
-                {savedProviders.length === 0 ? "+ 新建凭据" : "修改当前密钥"}
-              </button>
+                {savedProviders.length === 0 ? "新建凭据" : "修改当前密钥"}
+              </Button>
             </div>
             <Select
               aria-label="关联 API 凭据"
               className="w-full"
               value={providerIdStr}
               onValueChange={(v) => setProviderIdStr(v ?? "")}
-              items={providerItems}
+              items={savedProviders.length > 0 ? providerItems : [{ label: "-- 暂无可用凭据，请先添加 --", value: "" }]}
+              disabled={savedProviders.length === 0}
               placeholder="-- 请选择凭据账号 --"
-            >
-              {savedProviders.length === 0 ? (
-                <Select.Option value="" disabled>
-                  -- 暂无可用的凭据账号，请先添加凭据 --
-                </Select.Option>
-              ) : (
-                savedProviders.map((p) => (
-                  <Select.Option key={p.id} value={String(p.id)}>
-                    {`${p.name} · ${p.provider_type} (${p.auth_key_mask})`}
-                  </Select.Option>
-                ))
-              )}
-            </Select>
+            />
           </div>
         </div>
 

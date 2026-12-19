@@ -64,6 +64,7 @@ export default function App() {
   const [editingDomain, setEditingDomain] = useState<Domain | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [importTab, setImportTab] = useState<ImportTab>("dns");
+  const [importReturnTo, setImportReturnTo] = useState<"settings" | "domain" | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   const [certTarget, setCertTarget] = useState<CertDialogTarget | null>(null);
@@ -429,8 +430,21 @@ export default function App() {
 
   const openImportFromSettings = () => {
     setSettingsOpen(false);
+    setImportReturnTo("settings");
     setImportTab("dns");
     setImportOpen(true);
+  };
+
+  const closeImportModal = () => {
+    setImportOpen(false);
+    if (importReturnTo === "settings") {
+      setImportReturnTo(null);
+      setSettingsOpen(true);
+    } else if (importReturnTo === "domain") {
+      setImportReturnTo(null);
+      setEditingDomain(null);
+      setDomainModalOpen(true);
+    }
   };
 
   const openPasswordPromptForTotpDisable = () => {
@@ -505,6 +519,7 @@ export default function App() {
           setDomainModalOpen(true);
         }}
         onOpenImport={(tab) => {
+          setImportReturnTo(null);
           setImportTab(tab);
           setImportOpen(true);
         }}
@@ -531,12 +546,14 @@ export default function App() {
         onSwitchBatch={() => {
           setDomainModalOpen(false);
           setEditingDomain(null);
+          setImportReturnTo("domain");
           setImportTab("file");
           setImportOpen(true);
         }}
         onSwitchApi={() => {
           setDomainModalOpen(false);
           setEditingDomain(null);
+          setImportReturnTo("domain");
           setImportTab("dns");
           setImportOpen(true);
         }}
@@ -545,7 +562,9 @@ export default function App() {
       <ImportModal
         open={importOpen}
         initialTab={importTab}
-        onClose={() => setImportOpen(false)}
+        onClose={closeImportModal}
+        onBack={importReturnTo ? closeImportModal : undefined}
+        backLabel={importReturnTo === "settings" ? "返回设置" : "返回添加目标"}
         dnsMeta={dnsMeta}
         savedProviders={savedProviders}
         syncConfigs={syncConfigs}

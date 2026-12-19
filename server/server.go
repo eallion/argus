@@ -1037,11 +1037,7 @@ func (s *Server) handleAddDomain(w http.ResponseWriter, r *http.Request) {
 		checkSSL = *req.CheckSSL
 	}
 
-	if !checkSSL && !req.CheckDomain {
-		jsonError(w, http.StatusBadRequest, "请至少开启 SSL 证书检查或域名过期检查其中一项")
-		return
-	}
-
+	// 允许同时关闭 SSL 与域名检查，用于仅记录 SMTP/DDNS 等非网站目标。
 	req.CronSpec = strings.TrimSpace(req.CronSpec)
 	if req.CronSpec != "" {
 		if err := schedule.ValidateSpec(req.CronSpec); err != nil {
@@ -1119,11 +1115,7 @@ func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
 		checkDomain = *req.CheckDomain
 	}
 
-	if !checkSSL && !checkDomain {
-		jsonError(w, http.StatusBadRequest, "请至少开启 SSL 证书检查或域名过期检查其中一项")
-		return
-	}
-
+	// 允许同时关闭 SSL 与域名检查，用于仅记录 SMTP/DDNS 等非网站目标。
 	isPinned := currentDom.IsPinned
 	if req.IsPinned != nil {
 		isPinned = *req.IsPinned
@@ -1204,6 +1196,14 @@ func (s *Server) handleDeleteDomain(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, http.StatusOK, map[string]bool{"success": true})
 }
 
+// notifyTaskResult records a manual panel task result in the notification center and emits an SSE event.
+func (s *Server) notifyTaskResult(title, message, level string) {
+	_, _ = s.db.AddNotification(title, message, level, "系统任务")
+	if s.eventHub != nil {
+		s.eventHub.Broadcast("notification_updated", map[string]interface{}{"title": title, "message": message})
+	}
+}
+
 func (s *Server) handleCheckDomain(w http.ResponseWriter, r *http.Request) {
 	idStr := r.PathValue("id")
 	id, err := strconv.ParseInt(idStr, 10, 64)
@@ -1225,10 +1225,16 @@ func (s *Server) handleCheckDomain(w http.ResponseWriter, r *http.Request) {
 
 	updated, err := s.checkSingle(dom)
 	if err != nil {
+		s.notifyTaskResult("手动检测失败", dom.Host+": "+err.Error(), "error")
 		jsonError(w, http.StatusInternalServerError, "检测执行失败: "+err.Error())
 		return
 	}
-
+	message := fmt.Sprintf("%s: SSL %s，剩余 %d 天；域名 %s", updated.Host, updated.SSLStatus, updated.SSLDaysLeft, updated.DomainStatus)
+	level := "success"
+	if updated.SSLStatus == "error" || updated.SSLStatus == "expired" || updated.DomainStatus == "error" {
+		level = "warning"
+	}
+	s.notifyTaskResult("手动检测完成", message, level)
 	jsonResponse(w, http.StatusOK, updated)
 }
 
@@ -1783,11 +1789,13 @@ func (s *Server) handleBatchImportDomains(w http.ResponseWriter, r *http.Request
 		}(res.NewIDs)
 	}
 
+	message := fmt.Sprintf("批量导入完成：成功添加 %d 个新目标，跳过 %d 个已有域名", res.Added, res.Skipped)
+	s.notifyTaskResult("批量导入完成", message, "success")
 	jsonResponse(w, http.StatusOK, map[string]interface{}{
 		"total":   res.Total,
 		"added":   res.Added,
 		"skipped": res.Skipped,
-		"message": fmt.Sprintf("批量导入完成：成功添加 %d 个新目标，跳过 %d 个已有域名", res.Added, res.Skipped),
+		"message": message,
 	})
 }
 
@@ -1982,12 +1990,14 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.configChanged()
+	message := fmt.Sprintf("备份恢复成功：导入 %d 个新域名 (跳过 %d 个已有目标)，恢复 %d 项系统配置",
+		addedDomains, skippedDomains, restoredSettings)
+	s.notifyTaskResult("备份恢复完成", message, "success")
 	jsonResponse(w, http.StatusOK, map[string]interface{}{
 		"domains_added":     addedDomains,
 		"domains_skipped":   skippedDomains,
 		"settings_restored": restoredSettings,
-		"message": fmt.Sprintf("备份恢复成功：导入 %d 个新域名 (跳过 %d 个已有目标)，恢复 %d 项系统配置",
-			addedDomains, skippedDomains, restoredSettings),
+		"message":           message,
 	})
 }
 
@@ -2212,10 +2222,11 @@ func (s *Server) handleCheckApex(w http.ResponseWriter, r *http.Request) {
 
 	res, err := s.RunApexCheckAndSync(apex)
 	if err != nil {
+		s.notifyTaskResult("主域名巡检失败", apex+": "+err.Error(), "error")
 		jsonError(w, http.StatusInternalServerError, "执行主域名巡检失败: "+err.Error())
 		return
 	}
-
+	s.notifyTaskResult("主域名巡检完成", res.Message, "success")
 	jsonResponse(w, http.StatusOK, res)
 }
 
@@ -2778,6 +2789,11 @@ func (s *Server) handleSyncDNSNow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	level := "success"
+	if res.Blocked {
+		level = "warning"
+	}
+	s.notifyTaskResult("DNS 同步完成", fmt.Sprintf("%s: %s", domain, res.Message), level)
 	jsonResponse(w, http.StatusOK, map[string]interface{}{
 		"success":          true,
 		"total_fetched":    res.TotalFetched,

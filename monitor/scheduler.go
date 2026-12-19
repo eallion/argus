@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"strings"
 	"time"
@@ -90,6 +91,10 @@ func (s *Service) RunAllChecks(ctx context.Context) {
 		<-done
 	}
 	log.Printf("[Argus] Check completed across %d targets.", len(domains))
+	title := "全量检测完成"
+	message := fmt.Sprintf("本轮共检测 %d 个监控目标", len(domains))
+	_, _ = s.db.AddNotification(title, message, "success", "系统任务")
+	s.broadcast("notification_updated", map[string]interface{}{"title": title, "message": message})
 }
 
 func hashHost(s string) uint64 {

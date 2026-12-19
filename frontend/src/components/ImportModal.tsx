@@ -46,6 +46,8 @@ interface ImportModalProps {
   open: boolean;
   initialTab: ImportTab;
   onClose: () => void;
+  onBack?: () => void;
+  backLabel?: string;
   dnsMeta: DNSProviderMeta[];
   savedProviders: SavedDNSProvider[];
   syncConfigs: DNSSyncConfig[];
@@ -72,6 +74,8 @@ export function ImportModal({
   open,
   initialTab,
   onClose,
+  onBack,
+  backLabel,
   dnsMeta,
   savedProviders,
   syncConfigs,
@@ -93,7 +97,12 @@ export function ImportModal({
       className="max-w-3xl"
       bodyClassName="p-0"
     >
-      <div className="border-b border-kumo-hairline px-5 py-3">
+      <div className="flex flex-wrap items-center gap-3 border-b border-kumo-hairline px-5 py-3">
+        {onBack && (
+          <Button type="button" variant="ghost" size="sm" onClick={onBack}>
+            {backLabel || "返回"}
+          </Button>
+        )}
         <Tabs
           variant="segmented"
           size="sm"

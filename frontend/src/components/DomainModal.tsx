@@ -38,6 +38,7 @@ export function DomainModal({
   const [notifyDisabled, setNotifyDisabled] = useState(false);
   const [checkSSL, setCheckSSL] = useState(true);
   const [checkDomain, setCheckDomain] = useState(false);
+  const [noCheck, setNoCheck] = useState(false);
   const [multiHost, setMultiHost] = useState(false);
   const [nodes, setNodes] = useState<HostNodeForm[]>([]);
   const [nodeType, setNodeType] = useState("A");
@@ -58,6 +59,7 @@ export function DomainModal({
       const ssl = domain.check_ssl !== false;
       setCheckSSL(ssl);
       setCheckDomain(domain.check_domain);
+      setNoCheck(!ssl && !domain.check_domain);
       setMultiHost(!!domain.multi_host);
 
       const parsedNodes: HostNodeForm[] = [];
@@ -113,6 +115,7 @@ export function DomainModal({
       setNotifyDisabled(false);
       setCheckSSL(true);
       setCheckDomain(false);
+      setNoCheck(false);
       setMultiHost(false);
       setNodes([]);
     }
@@ -123,14 +126,39 @@ export function DomainModal({
 
   const handleHostChange = (value: string) => {
     setHost(value);
-    setCheckDomain(isApexDomain(value));
+    if (!noCheck) setCheckDomain(isApexDomain(value));
     if (!domain) setIsPinned(isRootOrWWW(value));
   };
 
   const handleCheckSSLChange = (checked: boolean) => {
     setCheckSSL(checked);
-    if (!checked && !checkDomain) setCheckDomain(true);
-    if (!checked) setMultiHost(false);
+    if (checked) {
+      setNoCheck(false);
+    } else {
+      setMultiHost(false);
+      if (!checkDomain) setNoCheck(true);
+    }
+  };
+
+  const handleCheckDomainChange = (checked: boolean) => {
+    setCheckDomain(checked);
+    if (checked) {
+      setNoCheck(false);
+    } else if (!checkSSL) {
+      setNoCheck(true);
+    }
+  };
+
+  const handleNoCheckChange = (checked: boolean) => {
+    setNoCheck(checked);
+    if (checked) {
+      setCheckSSL(false);
+      setCheckDomain(false);
+      setMultiHost(false);
+    } else {
+      setCheckSSL(true);
+      setCheckDomain(isApexDomain(host));
+    }
   };
 
   const addNode = () => {
@@ -173,10 +201,6 @@ export function DomainModal({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!checkSSL && !checkDomain) {
-      toast("请至少开启 SSL 证书检查或域名过期检查其中一项", "warning");
-      return;
-    }
     if (checkSSL && multiHost && nodes.length === 0) {
       toast("已启用多主机模式，请至少添加一个探测节点", "error");
       return;
@@ -268,6 +292,17 @@ export function DomainModal({
 
         <div>
           <Checkbox
+            label="不检查（仅记录目标）"
+            checked={noCheck}
+            onCheckedChange={(v) => handleNoCheckChange(!!v)}
+          />
+          <p className="mt-1 pl-6 text-xs text-kumo-subtle">
+            适用于 SMTP、DDNS 等只需保留记录、不做证书或域名到期巡检的目标。
+          </p>
+        </div>
+
+        <div>
+          <Checkbox
             label="检查 SSL 证书"
             checked={checkSSL}
             onCheckedChange={(v) => handleCheckSSLChange(!!v)}
@@ -281,7 +316,8 @@ export function DomainModal({
           <Checkbox
             label="检查域名过期"
             checked={checkDomain}
-            onCheckedChange={(v) => setCheckDomain(!!v)}
+            disabled={noCheck}
+            onCheckedChange={(v) => handleCheckDomainChange(!!v)}
           />
           <p className="mt-1 pl-6 text-xs text-kumo-subtle">
             基于 RDAP 协议查询域名注册到期时间。输入根域名时自动勾选；子域名及 www 域名默认不查询。

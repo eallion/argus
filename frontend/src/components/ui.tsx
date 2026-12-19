@@ -39,11 +39,11 @@ export function Modal({
       }}
     >
       <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-50 bg-kumo-contrast/40 backdrop-blur-[2px]" />
+        <Dialog.Backdrop className="fixed inset-0 bg-kumo-contrast/40 backdrop-blur-[2px]" />
         <Dialog.Popup
           role={role}
           className={cn(
-            "fixed left-1/2 top-1/2 z-50 flex max-h-[90vh] w-[calc(100vw-2rem)] max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl bg-kumo-base text-kumo-default shadow-2xl ring-1 ring-kumo-line outline-none",
+            "fixed left-1/2 top-1/2 flex max-h-[90vh] w-[calc(100vw-2rem)] max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl bg-kumo-base text-kumo-default shadow-2xl ring-1 ring-kumo-line outline-none",
             className,
           )}
         >

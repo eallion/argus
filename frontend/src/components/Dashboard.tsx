@@ -9,11 +9,13 @@ import {
 import {
   Badge,
   Button,
+  Checkbox,
   Empty,
   Input,
   Link,
   Loader,
   Pagination,
+  Popover,
   Table,
   Tabs,
 } from "@cloudflare/kumo";
@@ -28,6 +30,7 @@ import {
   BellSlash,
   CaretRight,
   DownloadSimple,
+  FunnelSimple,
   GearSix,
   GithubLogo,
   Globe,
@@ -73,7 +76,7 @@ import { toast } from "../toast";
 import { themeLabel, type ThemeMode } from "../theme";
 
 type ViewMode = "groups" | "subdomains" | "all";
-type FilterName = "all" | "warning" | "healthy";
+type FilterName = "all" | "warning" | "healthy" | "auto_renewal";
 
 interface DomainGroup {
   apex: string;
@@ -543,6 +546,227 @@ function SortIndicator({ active, dir }: { active: boolean; dir?: SortDir }) {
   return dir === "asc" ? <CaretUp size={12} /> : <CaretDown size={12} />;
 }
 
+interface FilterOption {
+  value: string;
+  label: string;
+  count: number;
+}
+
+const SSL_FILTER_ORDER = [
+  "证书已过期",
+  "检测失败",
+  "极危 (≤3天)",
+  "橙色警告 (≤7天)",
+  "注意 (≤15天)",
+  "关注 (≤30天)",
+  "正常 (>30天)",
+  "等待巡检",
+  "仅监控 RDAP",
+  "不监控",
+];
+
+const RDAP_FILTER_ORDER = [
+  "域名已过期",
+  "极危 (≤3天)",
+  "橙色警告 (≤7天)",
+  "注意 (≤15天)",
+  "关注 (≤30天)",
+  "查询失败",
+  "正常 (>30天)",
+  "等待巡检",
+  "未监控",
+];
+
+function sslFilterCategory(d: Domain): string {
+  if (d.check_ssl === false) {
+    return d.check_domain ? "仅监控 RDAP" : "不监控";
+  }
+  if (d.ssl_status === "expired" || d.ssl_days_left < 0) return "证书已过期";
+  if (d.ssl_status === "error") return "检测失败";
+  if (d.ssl_days_left <= 3) return "极危 (≤3天)";
+  if (d.ssl_days_left <= 7) return "橙色警告 (≤7天)";
+  if (d.ssl_days_left <= 15) return "注意 (≤15天)";
+  if (d.ssl_days_left <= 30) return "关注 (≤30天)";
+  if (d.ssl_status === "healthy") return "正常 (>30天)";
+  return "等待巡检";
+}
+
+function rdapFilterCategory(d: Domain | null | undefined): string {
+  if (!d || !d.check_domain) return "未监控";
+  if (d.domain_status === "expired" || d.domain_days_left < 0) {
+    return "域名已过期";
+  }
+  if (d.domain_days_left <= 3) return "极危 (≤3天)";
+  if (d.domain_days_left <= 7) return "橙色警告 (≤7天)";
+  if (d.domain_days_left <= 15) return "注意 (≤15天)";
+  if (d.domain_days_left <= 30) return "关注 (≤30天)";
+  if (d.domain_status === "error") return "查询失败";
+  if (d.domain_status === "healthy") return "正常 (>30天)";
+  return "等待巡检";
+}
+
+function buildTextFilterOptions(values: string[]): FilterOption[] {
+  const counts = new Map<string, number>();
+  values.forEach((value) => counts.set(value, (counts.get(value) ?? 0) + 1));
+  return Array.from(counts.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([value, count]) => ({ value, label: value, count }));
+}
+
+function buildOrderedFilterOptions(
+  values: string[],
+  order: string[],
+): FilterOption[] {
+  const counts = new Map<string, number>();
+  values.forEach((value) => counts.set(value, (counts.get(value) ?? 0) + 1));
+  return Array.from(counts.entries())
+    .sort((a, b) => {
+      const ai = order.indexOf(a[0]);
+      const bi = order.indexOf(b[0]);
+      const ar = ai === -1 ? 999 : ai;
+      const br = bi === -1 ? 999 : bi;
+      if (ar !== br) return ar - br;
+      return a[0].localeCompare(b[0]);
+    })
+    .map(([value, count]) => ({ value, label: value, count }));
+}
+
+function ColumnFilter({
+  label,
+  options,
+  selected,
+  onChange,
+  searchable = false,
+}: {
+  label: string;
+  options: FilterOption[];
+  selected: Set<string> | null;
+  onChange: (next: Set<string> | null) => void;
+  searchable?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const active = selected !== null && selected.size > 0;
+  const keyword = search.trim().toLowerCase();
+  const visibleOptions = keyword
+    ? options.filter((o) => o.label.toLowerCase().includes(keyword))
+    : options;
+  const selectedSet = selected ?? new Set(options.map((o) => o.value));
+  const allVisibleSelected =
+    visibleOptions.length > 0 &&
+    visibleOptions.every((o) => selectedSet.has(o.value));
+
+  const commit = (next: Set<string>) => {
+    const allSelected = options.every((o) => next.has(o.value));
+    onChange(allSelected ? null : next);
+  };
+
+  const toggle = (value: string) => {
+    const next = new Set(selectedSet);
+    if (next.has(value)) next.delete(value);
+    else next.add(value);
+    commit(next);
+  };
+
+  const toggleAllVisible = () => {
+    const next = new Set(selectedSet);
+    if (allVisibleSelected) {
+      visibleOptions.forEach((o) => next.delete(o.value));
+    } else {
+      visibleOptions.forEach((o) => next.add(o.value));
+    }
+    commit(next);
+  };
+
+  return (
+    <Popover.Root
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setSearch("");
+      }}
+    >
+      <Popover.Trigger asChild>
+        <button
+          type="button"
+          aria-label={`筛选 ${label}`}
+          title={`筛选 ${label}`}
+          className={`inline-flex size-5 shrink-0 items-center justify-center rounded hover:bg-kumo-tint ${
+            active ? "text-kumo-brand" : "text-kumo-subtle"
+          }`}
+        >
+          <FunnelSimple size={12} weight={active ? "fill" : "regular"} />
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner side="bottom" align="start" sideOffset={6}>
+          <Popover.Popup className="w-72">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-kumo-strong">
+                筛选：{label}
+              </span>
+              <button
+                type="button"
+                className="text-xs text-kumo-link hover:underline"
+                onClick={() => onChange(null)}
+              >
+                清除
+              </button>
+            </div>
+            {searchable && (
+              <Input
+                aria-label={`搜索 ${label}`}
+                placeholder="搜索..."
+                size="sm"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="mb-2 w-full"
+              />
+            )}
+            <div className="max-h-64 overflow-y-auto">
+              <div className="mb-1 flex items-center gap-2 rounded px-1 py-1 hover:bg-kumo-tint">
+                <Checkbox
+                  label="全选"
+                  checked={allVisibleSelected}
+                  onCheckedChange={toggleAllVisible}
+                />
+              </div>
+              {visibleOptions.length === 0 ? (
+                <div className="px-1 py-2 text-xs text-kumo-subtle">
+                  无匹配项
+                </div>
+              ) : (
+                visibleOptions.map((o) => (
+                  <div
+                    key={o.value}
+                    className="flex items-center justify-between gap-2 overflow-hidden rounded px-1 py-1 hover:bg-kumo-tint"
+                  >
+                    <Checkbox
+                      label={
+                        <span
+                          className="block max-w-[13rem] truncate"
+                          title={o.label}
+                        >
+                          {o.label}
+                        </span>
+                      }
+                      checked={selectedSet.has(o.value)}
+                      onCheckedChange={() => toggle(o.value)}
+                    />
+                    <span className="shrink-0 text-[11px] tabular-nums text-kumo-subtle">
+                      {o.count}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
 function isUnmonitoredTarget(d: Domain): boolean {
   return d.check_ssl === false && !d.check_domain;
 }
@@ -738,6 +962,14 @@ export function Dashboard(props: DashboardProps) {
   const [domainSort, setDomainSort] = useState<SortState<DomainSortKey> | null>(
     null,
   );
+  const [groupFilters, setGroupFilters] = useState<{
+    apex: Set<string> | null;
+    rdap: Set<string> | null;
+  }>({ apex: null, rdap: null });
+  const [domainFilters, setDomainFilters] = useState<{
+    host: Set<string> | null;
+    ssl: Set<string> | null;
+  }>({ host: null, ssl: null });
   const [currentApex, setCurrentApex] = useState("");
   const [activeFilter, setActiveFilter] = useState<FilterName>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -781,6 +1013,48 @@ export function Dashboard(props: DashboardProps) {
     [domains, maxDays, certIndex],
   );
 
+  const domainBaseList = useMemo(
+    () =>
+      viewMode === "subdomains"
+        ? domains.filter(
+            (d) =>
+              (getApexDomain(d.host) || d.host).toLowerCase() ===
+              currentApex.toLowerCase(),
+          )
+        : domains,
+    [domains, viewMode, currentApex],
+  );
+
+  const groupApexOptions = useMemo(
+    () => buildTextFilterOptions(groups.map((g) => g.apex)),
+    [groups],
+  );
+  const groupRdapOptions = useMemo(
+    () =>
+      buildOrderedFilterOptions(
+        groups.map((g) => rdapFilterCategory(g.domainTarget)),
+        RDAP_FILTER_ORDER,
+      ),
+    [groups],
+  );
+  const domainHostOptions = useMemo(
+    () => buildTextFilterOptions(domainBaseList.map((d) => d.host)),
+    [domainBaseList],
+  );
+  const domainSslOptions = useMemo(
+    () =>
+      buildOrderedFilterOptions(
+        domainBaseList.map((d) => sslFilterCategory(d)),
+        SSL_FILTER_ORDER,
+      ),
+    [domainBaseList],
+  );
+
+  useEffect(() => {
+    setGroupFilters({ apex: null, rdap: null });
+    setDomainFilters({ host: null, ssl: null });
+  }, [viewMode, currentApex]);
+
   const query = searchQuery.toLowerCase().trim();
 
   let totalCount = 0;
@@ -799,6 +1073,16 @@ export function Dashboard(props: DashboardProps) {
       }
       if (activeFilter === "warning") return g.hasWarning;
       if (activeFilter === "healthy") return !g.hasWarning && g.hasHealthy;
+      if (activeFilter === "auto_renewal") {
+        return g.targets.some((t) => t.renewal_mode === "auto");
+      }
+      if (groupFilters.apex && !groupFilters.apex.has(g.apex)) return false;
+      if (
+        groupFilters.rdap &&
+        !groupFilters.rdap.has(rdapFilterCategory(g.domainTarget))
+      ) {
+        return false;
+      }
       return true;
     });
     currentGroups.sort((a, b) =>
@@ -808,22 +1092,23 @@ export function Dashboard(props: DashboardProps) {
     const start = (page - 1) * pageSize;
     pageItems = currentGroups.slice(start, start + pageSize);
   } else {
-    const baseList =
-      viewMode === "subdomains"
-        ? domains.filter(
-            (d) =>
-              (getApexDomain(d.host) || d.host).toLowerCase() ===
-              currentApex.toLowerCase(),
-          )
-        : [...domains];
-
-    currentDomains = baseList.filter((d) => {
+    currentDomains = domainBaseList.filter((d) => {
       const hostLower = d.host.toLowerCase();
       if (query && !hostLower.includes(query)) return false;
       if (activeFilter === "warning") {
         return isTargetSSLWarning(d, maxDays);
       }
       if (activeFilter === "healthy") return isTargetHealthy(d, maxDays);
+      if (activeFilter === "auto_renewal") {
+        return d.renewal_mode === "auto";
+      }
+      if (domainFilters.host && !domainFilters.host.has(d.host)) return false;
+      if (
+        domainFilters.ssl &&
+        !domainFilters.ssl.has(sslFilterCategory(d))
+      ) {
+        return false;
+      }
       return true;
     });
 
@@ -923,7 +1208,7 @@ export function Dashboard(props: DashboardProps) {
       setCurrentApex("");
     } else {
       setActiveFilter(name || "all");
-      if (name === "warning") {
+      if (name === "warning" || name === "auto_renewal") {
         setViewMode("all");
         setCurrentApex("");
       } else if (name === "all" && viewMode === "all") {
@@ -1207,7 +1492,7 @@ export function Dashboard(props: DashboardProps) {
               <Globe size={21} />
             </span>
             <span className="min-w-0">
-              <span className="block text-xs text-kumo-subtle">
+              <span className="block text-sm text-kumo-subtle">
                 监控目标总数
               </span>
               <span className="mt-0.5 block text-2xl font-semibold tabular-nums text-kumo-strong">
@@ -1230,7 +1515,7 @@ export function Dashboard(props: DashboardProps) {
               <Globe size={21} />
             </span>
             <span className="min-w-0">
-              <span className="block text-xs text-kumo-subtle">
+              <span className="block text-sm text-kumo-subtle">
                 状态正常 (&gt;30天)
               </span>
               <span className="mt-0.5 block text-2xl font-semibold tabular-nums text-kumo-success">
@@ -1253,7 +1538,7 @@ export function Dashboard(props: DashboardProps) {
               <WarningCircle size={21} />
             </span>
             <span className="min-w-0">
-              <span className="block text-xs text-kumo-subtle">
+              <span className="block text-sm text-kumo-subtle">
                 临期预警目标
               </span>
               <span className="mt-0.5 block text-2xl font-semibold tabular-nums text-kumo-warning">
@@ -1262,22 +1547,28 @@ export function Dashboard(props: DashboardProps) {
             </span>
           </button>
 
-          <div
-            className="flex items-center gap-3 rounded-xl border border-kumo-line bg-kumo-base p-4 text-left"
-            title="已由平台 API 确认自动续期的目标数量"
+          <button
+            type="button"
+            onClick={() => changeFilter("auto_renewal")}
+            title="点击筛选：已由平台 API 确认自动续期的目标"
+            className={`flex items-center gap-3 rounded-xl border bg-kumo-base p-4 text-left transition-colors hover:bg-kumo-tint ${
+              activeFilter === "auto_renewal"
+                ? "border-kumo-brand ring-1 ring-kumo-brand"
+                : "border-kumo-line"
+            }`}
           >
             <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-kumo-brand/10 text-kumo-brand">
               <ShieldCheck size={21} />
             </span>
             <span className="min-w-0">
-              <span className="block text-xs text-kumo-subtle">
+              <span className="block text-sm text-kumo-subtle">
                 托管平台自动续期
               </span>
               <span className="mt-0.5 block text-2xl font-semibold tabular-nums text-kumo-brand">
                 {autoRenewalCount}
               </span>
             </span>
-          </div>
+          </button>
 
           <button
             type="button"
@@ -1289,7 +1580,7 @@ export function Dashboard(props: DashboardProps) {
               <ArrowsClockwise size={21} />
             </span>
             <span className="min-w-0">
-              <span className="block text-xs text-kumo-subtle">
+              <span className="block text-sm text-kumo-subtle">
                 告警阶梯策略
               </span>
               <span className="mt-0.5 block text-sm font-semibold leading-snug text-kumo-strong">
@@ -1376,6 +1667,7 @@ export function Dashboard(props: DashboardProps) {
               { value: "all", label: `全部 (${domains.length})` },
               { value: "warning", label: `告警 (${warningCount})` },
               { value: "healthy", label: `正常 (${healthyCount})` },
+              { value: "auto_renewal", label: `自动续期 (${autoRenewalCount})` },
             ]}
             aria-label="状态筛选"
           />
@@ -1405,18 +1697,30 @@ export function Dashboard(props: DashboardProps) {
                             : "none"
                         }
                       >
-                        <button
-                          type="button"
-                          onClick={() => toggleGroupSort("apex")}
-                          title="点击按主域名排序"
-                          className="inline-flex items-center gap-1 whitespace-nowrap hover:text-kumo-strong"
-                        >
-                          主域名 (Apex Domain)
-                          <SortIndicator
-                            active={groupSort?.key === "apex"}
-                            dir={groupSort?.dir}
+                        <div className="flex items-center gap-1 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => toggleGroupSort("apex")}
+                            title="点击按主域名排序"
+                            className="inline-flex items-center gap-1 whitespace-nowrap hover:text-kumo-strong"
+                          >
+                            主域名 (Apex Domain)
+                            <SortIndicator
+                              active={groupSort?.key === "apex"}
+                              dir={groupSort?.dir}
+                            />
+                          </button>
+                          <ColumnFilter
+                            label="主域名"
+                            options={groupApexOptions}
+                            selected={groupFilters.apex}
+                            onChange={(next) => {
+                              setGroupFilters((f) => ({ ...f, apex: next }));
+                              setPage(1);
+                            }}
+                            searchable
                           />
-                        </button>
+                        </div>
                       </Table.Head>
                       <Table.Head
                         aria-sort={
@@ -1427,18 +1731,29 @@ export function Dashboard(props: DashboardProps) {
                             : "none"
                         }
                       >
-                        <button
-                          type="button"
-                          onClick={() => toggleGroupSort("rdap")}
-                          title="点击按域名注册到期时间排序"
-                          className="inline-flex items-center gap-1 whitespace-nowrap hover:text-kumo-strong"
-                        >
-                          域名注册到期 (RDAP)
-                          <SortIndicator
-                            active={groupSort?.key === "rdap"}
-                            dir={groupSort?.dir}
+                        <div className="flex items-center gap-1 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => toggleGroupSort("rdap")}
+                            title="点击按域名注册到期时间排序"
+                            className="inline-flex items-center gap-1 whitespace-nowrap hover:text-kumo-strong"
+                          >
+                            域名注册到期 (RDAP)
+                            <SortIndicator
+                              active={groupSort?.key === "rdap"}
+                              dir={groupSort?.dir}
+                            />
+                          </button>
+                          <ColumnFilter
+                            label="域名注册到期"
+                            options={groupRdapOptions}
+                            selected={groupFilters.rdap}
+                            onChange={(next) => {
+                              setGroupFilters((f) => ({ ...f, rdap: next }));
+                              setPage(1);
+                            }}
                           />
-                        </button>
+                        </div>
                       </Table.Head>
                       <Table.Head>子域名监控概况</Table.Head>
                       <Table.Head>最近巡检时间</Table.Head>
@@ -1456,20 +1771,32 @@ export function Dashboard(props: DashboardProps) {
                             : "none"
                         }
                       >
-                        <button
-                          type="button"
-                          onClick={() => toggleDomainSort("host")}
-                          title="点击按监控目标名称排序"
-                          className="inline-flex items-center gap-1 whitespace-nowrap hover:text-kumo-strong"
-                        >
-                          {viewMode === "subdomains"
-                            ? "监控目标 (子域名 / 根域名)"
-                            : "监控目标 (Host)"}
-                          <SortIndicator
-                            active={domainSort?.key === "host"}
-                            dir={domainSort?.dir}
+                        <div className="flex items-center gap-1 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => toggleDomainSort("host")}
+                            title="点击按监控目标名称排序"
+                            className="inline-flex items-center gap-1 whitespace-nowrap hover:text-kumo-strong"
+                          >
+                            {viewMode === "subdomains"
+                              ? "监控目标 (子域名 / 根域名)"
+                              : "监控目标 (Host)"}
+                            <SortIndicator
+                              active={domainSort?.key === "host"}
+                              dir={domainSort?.dir}
+                            />
+                          </button>
+                          <ColumnFilter
+                            label="监控目标"
+                            options={domainHostOptions}
+                            selected={domainFilters.host}
+                            onChange={(next) => {
+                              setDomainFilters((f) => ({ ...f, host: next }));
+                              setPage(1);
+                            }}
+                            searchable
                           />
-                        </button>
+                        </div>
                       </Table.Head>
                       <Table.Head
                         className="w-[39%]"
@@ -1481,18 +1808,29 @@ export function Dashboard(props: DashboardProps) {
                             : "none"
                         }
                       >
-                        <button
-                          type="button"
-                          onClick={() => toggleDomainSort("ssl")}
-                          title="点击按 SSL 证书有效期排序"
-                          className="inline-flex items-center gap-1 whitespace-nowrap hover:text-kumo-strong"
-                        >
-                          SSL 证书有效期
-                          <SortIndicator
-                            active={domainSort?.key === "ssl"}
-                            dir={domainSort?.dir}
+                        <div className="flex items-center gap-1 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => toggleDomainSort("ssl")}
+                            title="点击按 SSL 证书有效期排序"
+                            className="inline-flex items-center gap-1 whitespace-nowrap hover:text-kumo-strong"
+                          >
+                            SSL 证书有效期
+                            <SortIndicator
+                              active={domainSort?.key === "ssl"}
+                              dir={domainSort?.dir}
+                            />
+                          </button>
+                          <ColumnFilter
+                            label="SSL 证书有效期"
+                            options={domainSslOptions}
+                            selected={domainFilters.ssl}
+                            onChange={(next) => {
+                              setDomainFilters((f) => ({ ...f, ssl: next }));
+                              setPage(1);
+                            }}
                           />
-                        </button>
+                        </div>
                       </Table.Head>
                       <Table.Head className="w-[12%]">最近巡检时间</Table.Head>
                       <Table.Head className="w-[16%] text-right">操作</Table.Head>

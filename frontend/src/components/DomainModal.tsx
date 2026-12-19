@@ -61,9 +61,11 @@ export function DomainModal({
       setIsPinned(!!domain.is_pinned);
       setNotifyDisabled(!!domain.notify_disabled);
       const ssl = domain.check_ssl !== false;
+      const effectiveCheckDomain =
+        domain.check_domain && isApexDomain(domain.host);
       setCheckSSL(ssl);
-      setCheckDomain(domain.check_domain);
-      setNoCheck(!ssl && !domain.check_domain);
+      setCheckDomain(effectiveCheckDomain);
+      setNoCheck(!ssl && !effectiveCheckDomain);
       setPlatformName(domain.platform_name || "");
       setPlatformManual(!!domain.platform_manual);
       setMultiHost(!!domain.multi_host);
@@ -206,6 +208,8 @@ export function DomainModal({
     valueRef.current?.focus();
   };
 
+  const isApexHost = isApexDomain(host);
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (platformManual && !platformName.trim()) {
@@ -220,7 +224,7 @@ export function DomainModal({
       host: host.trim(),
       port: port.trim() || "443",
       check_ssl: checkSSL,
-      check_domain: checkDomain,
+      check_domain: isApexHost && checkDomain,
       multi_host: checkSSL && multiHost,
       hosts_list: checkSSL && multiHost ? JSON.stringify(nodes) : "",
       is_pinned: isPinned,
@@ -344,12 +348,14 @@ export function DomainModal({
         <div>
           <Checkbox
             label="检查域名过期"
-            checked={checkDomain}
-            disabled={noCheck}
+            checked={isApexHost && checkDomain}
+            disabled={noCheck || !isApexHost}
             onCheckedChange={(v) => handleCheckDomainChange(!!v)}
           />
           <p className="mt-1 pl-6 text-xs text-kumo-subtle">
-            基于 RDAP 协议查询域名注册到期时间。输入根域名时自动勾选；子域名及 www 域名默认不查询。
+            {isApexHost
+              ? "基于 RDAP 协议查询域名注册到期时间。仅根域名（Apex Domain）支持该功能。"
+              : "仅根域名（Apex Domain）支持域名过期巡检，当前目标为子域名或 www 域名，不可开启。"}
           </p>
         </div>
 

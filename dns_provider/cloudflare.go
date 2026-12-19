@@ -158,7 +158,7 @@ func (p *CloudflareProvider) FetchRecords(ctx context.Context, cfg ProviderConfi
 		return nil, fmt.Errorf("检测到您填写的是 37 位 Global API Key，该模式必须同时填写 Cloudflare 账号邮箱 (可在凭据编辑中补充 Secret/邮箱)。若使用 API Token 则无需邮箱")
 	}
 
-	client := &http.Client{Timeout: DefaultTimeout}
+	client := NewHTTPClient()
 	zoneID, err := p.getZoneID(ctx, client, cfg, domain)
 	if err != nil {
 		return nil, err

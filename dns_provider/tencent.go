@@ -20,12 +20,12 @@ type DNSPodTokenProvider struct{}
 
 func init() {
 	RegisterProvider(&TencentProvider{}, ProviderMeta{
-		Type:        "tencent",
-		Name:        "腾讯云 DNSPod (API 3.0)",
-		Description: "腾讯云官方云解析 DNSPod API 3.0 (SecretId / SecretKey)",
-		AuthFields:  []string{"auth_key", "auth_secret"},
-		KeyLabel:    "SecretId",
-		SecretLabel: "SecretKey",
+		Type:                "tencent",
+		Name:                "腾讯云 DNSPod (API 3.0)",
+		Description:         "腾讯云官方云解析 DNSPod API 3.0 (SecretId / SecretKey)",
+		AuthFields:          []string{"auth_key", "auth_secret"},
+		KeyLabel:            "SecretId",
+		SecretLabel:         "SecretKey",
 		ZoneLabel:           "域名（自动匹配，无需额外 ZoneID）",
 		DocURL:              "https://cloud.tencent.com/document/api/1427/56166",
 		RequiredPermissions: "CAM 访问策略需包含系统策略 QcloudDNSPodReadOnlyAccess (或包含 dnspod:DescribeRecordList、dnspod:DescribeDomainList 等只读权限)",
@@ -140,7 +140,7 @@ func (p *TencentProvider) FetchRecords(ctx context.Context, cfg ProviderConfig, 
 	action := "DescribeRecordList"
 	version := "2021-03-23"
 
-	client := &http.Client{Timeout: DefaultTimeout}
+	client := NewHTTPClient()
 	offset := 0
 	limit := 100
 	var allRecords []Record
@@ -233,7 +233,7 @@ func (p *DNSPodTokenProvider) FetchRecords(ctx context.Context, cfg ProviderConf
 		return nil, fmt.Errorf("DNSPod Token (ID,Token) 不能为空")
 	}
 
-	client := &http.Client{Timeout: DefaultTimeout}
+	client := NewHTTPClient()
 	offset := 0
 	length := 500
 	var allRecords []Record

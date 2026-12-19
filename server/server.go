@@ -43,6 +43,7 @@ type Server struct {
 	eventHub           *EventHub
 	authLimiter        *rateLimiter
 	onConfigChanged    func()
+	syncLocks          sync.Map
 }
 
 func NewServer(
@@ -176,6 +177,13 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/notifications", s.authMiddleware(s.handleClearNotifications))
 	s.mux.HandleFunc("POST /api/notifications/flush-batch", s.authMiddleware(s.handleFlushBatchNotifications))
 	s.mux.HandleFunc("GET /api/history", s.authMiddleware(s.handleGetHistory))
+	s.mux.HandleFunc("GET /api/renewal/policies", s.authMiddleware(s.handleRenewalPolicies))
+	s.mux.HandleFunc("POST /api/domains/{id}/renewal", s.authMiddleware(s.handleSetDomainRenewal))
+	s.mux.HandleFunc("GET /api/dns/sync-runs", s.authMiddleware(s.handleListSyncRuns))
+	s.mux.HandleFunc("GET /api/dns/sync-runs/{id}/changes", s.authMiddleware(s.handleSyncRunChanges))
+	s.mux.HandleFunc("GET /api/platform-credentials", s.authMiddleware(s.handleListPlatformCredentials))
+	s.mux.HandleFunc("POST /api/platform-credentials", s.authMiddleware(s.handleSavePlatformCredential))
+	s.mux.HandleFunc("DELETE /api/platform-credentials/{id}", s.authMiddleware(s.handleDeletePlatformCredential))
 	s.mux.HandleFunc("GET /api/events", s.authMiddleware(s.handleEvents))
 
 	// Embedded Static Assets & SPA fallback
@@ -2333,15 +2341,19 @@ func (s *Server) handleFetchDNSRecords(w http.ResponseWriter, r *http.Request) {
 	allDomains, _ := s.db.GetAllDomains()
 	var toDeleteDomains []string
 	for _, d := range allDomains {
-		if checker.GetApexDomain(d.Host) == domain {
-			hLower := strings.ToLower(d.Host)
-			if !allowedMap[hLower] {
-				// 根域名且开启了 check_domain 则不视为删除
-				if hLower == domain && d.CheckDomain {
-					continue
-				}
-				toDeleteDomains = append(toDeleteDomains, d.Host)
+		if !strings.EqualFold(checker.GetApexDomain(d.Host), domain) {
+			continue
+		}
+		// Only DNS-sync owned targets are subject to automatic deletion preview.
+		if !strings.EqualFold(strings.TrimSpace(d.Source), "dns_sync") {
+			continue
+		}
+		hLower := strings.ToLower(d.Host)
+		if !allowedMap[hLower] {
+			if hLower == domain && d.CheckDomain {
+				continue
 			}
+			toDeleteDomains = append(toDeleteDomains, d.Host)
 		}
 	}
 	sort.Strings(toDeleteDomains)
@@ -2361,19 +2373,27 @@ func (s *Server) handleFetchDNSRecords(w http.ResponseWriter, r *http.Request) {
 
 // SyncDNSResult represents the detailed result of a DNS sync operation
 type SyncDNSResult struct {
-	TotalFetched   int      `json:"total_fetched"`
-	AllowedCount   int      `json:"allowed_count"`
-	BlockedCount   int      `json:"blocked_count"`
-	Added          int      `json:"added"`
-	Deleted        int      `json:"deleted"`
-	Skipped        int      `json:"skipped"`
-	NewIDs         []int64  `json:"new_ids,omitempty"`
-	DeletedDomains []string `json:"deleted_domains,omitempty"`
-	BlockedDomains []string `json:"blocked_domains,omitempty"`
-	Message        string   `json:"message"`
+	TotalFetched    int      `json:"total_fetched"`
+	AllowedCount    int      `json:"allowed_count"`
+	BlockedCount    int      `json:"blocked_count"`
+	Added           int      `json:"added"`
+	Deleted         int      `json:"deleted"`
+	PendingDelete   int      `json:"pending_delete"`
+	Restored        int      `json:"restored"`
+	Skipped         int      `json:"skipped"`
+	Blocked         bool     `json:"blocked,omitempty"`
+	BlockedReason   string   `json:"blocked_reason,omitempty"`
+	RunID           int64    `json:"run_id,omitempty"`
+	NewIDs          []int64  `json:"new_ids,omitempty"`
+	DeletedDomains  []string `json:"deleted_domains,omitempty"`
+	PendingDomains  []string `json:"pending_domains,omitempty"`
+	RestoredDomains []string `json:"restored_domains,omitempty"`
+	BlockedDomains  []string `json:"blocked_domains,omitempty"`
+	Message         string   `json:"message"`
 }
 
-// ExecuteDNSSync performs full DNS record fetch, blacklist filtering, incremental addition, and deletion of removed subdomains
+// ExecuteDNSSync performs full DNS record fetch, ownership-aware two-phase reconciliation,
+// safety checks, audit logging, and blacklist filtering.
 func (s *Server) ExecuteDNSSync(
 	domain string,
 	cfg dns_provider.ProviderConfig,
@@ -2383,13 +2403,42 @@ func (s *Server) ExecuteDNSSync(
 	checkDomain bool,
 	syncConfigID int64,
 ) (*SyncDNSResult, error) {
+	return s.executeDNSSync(domain, cfg, blacklist, defaultPort, checkSSL, checkDomain, syncConfigID, "manual")
+}
+
+func (s *Server) executeDNSSync(
+	domain string,
+	cfg dns_provider.ProviderConfig,
+	blacklist []string,
+	defaultPort string,
+	checkSSL *bool,
+	checkDomain bool,
+	syncConfigID int64,
+	trigger string,
+) (*SyncDNSResult, error) {
 	normApex := strings.TrimRight(strings.ToLower(strings.TrimSpace(domain)), ".")
 	if normApex == "" {
 		return nil, fmt.Errorf("目标主域名不能为空")
 	}
+	lockKey := "domain:" + normApex
+	if syncConfigID > 0 {
+		lockKey = fmt.Sprintf("config:%d", syncConfigID)
+	}
+	lockIface, _ := s.syncLocks.LoadOrStore(lockKey, &sync.Mutex{})
+	lock := lockIface.(*sync.Mutex)
+	lock.Lock()
+	defer lock.Unlock()
 
 	provider, err := dns_provider.GetProvider(cfg.ProviderType)
 	if err != nil {
+		return nil, err
+	}
+	runID, _ := s.db.CreateDNSSyncRun(syncConfigID, trigger)
+	finishFailed := func(err error) (*SyncDNSResult, error) {
+		_ = s.db.FinishDNSSyncRun(runID, "failed", "", err.Error(), 0, 0, 0, 0, 0, 0, 0)
+		if syncConfigID > 0 {
+			_ = s.db.UpdateDNSSyncResult(syncConfigID, err.Error(), time.Now().UTC())
+		}
 		return nil, err
 	}
 
@@ -2398,10 +2447,10 @@ func (s *Server) ExecuteDNSSync(
 
 	records, err := provider.FetchRecords(ctx, cfg, normApex)
 	if err != nil {
-		return nil, fmt.Errorf("从 DNS API 拉取解析失败: %w", err)
+		return finishFailed(fmt.Errorf("从 DNS API 拉取解析失败: %w", err))
 	}
 
-	// 1. 提取全部有效记录子域名并去重
+	// 1. Extract unique A/AAAA/CNAME hostnames.
 	var rawNames []string
 	seen := make(map[string]bool)
 	for _, rec := range records {
@@ -2411,57 +2460,172 @@ func (s *Server) ExecuteDNSSync(
 			rawNames = append(rawNames, norm)
 		}
 	}
+	if len(rawNames) == 0 {
+		msg := "DNS API 返回空记录，为避免误删已跳过本次同步的删除操作"
+		_ = s.db.FinishDNSSyncRun(runID, "blocked", msg, "", 0, 0, 0, 0, 0, 0, 0)
+		if syncConfigID > 0 {
+			_ = s.db.UpdateDNSSyncResult(syncConfigID, msg, time.Now().UTC())
+		}
+		return &SyncDNSResult{Blocked: true, BlockedReason: "empty_dns_response", RunID: runID, Message: msg}, nil
+	}
 
-	// 2. 结合黑名单规则进行过滤
+	// 2. Apply blacklist.
 	allowed, blocked := dns_provider.FilterBlacklist(rawNames, normApex, blacklist)
 	allowedMap := make(map[string]bool, len(allowed))
 	for _, d := range allowed {
 		allowedMap[strings.ToLower(d)] = true
 	}
 
-	// 3. 查询当前本地数据库中属于该主域名的所有监控目标
-	allDomains, err := s.db.GetAllDomains()
-	if err != nil {
-		return nil, fmt.Errorf("获取本地监控目标失败: %w", err)
+	// 3. Load sync config safety options.
+	graceHours := 24
+	maxDeletePercent := 50
+	if syncConfigID > 0 {
+		if conf, cerr := s.db.GetDNSSyncConfigByID(syncConfigID); cerr == nil && conf != nil {
+			if conf.DeleteGraceHours > 0 {
+				graceHours = conf.DeleteGraceHours
+			}
+			if conf.MaxDeletePercent > 0 {
+				maxDeletePercent = conf.MaxDeletePercent
+			}
+		}
 	}
 
+	// 4. Load current targets under this apex.
+	allDomains, err := s.db.GetAllDomains()
+	if err != nil {
+		return finishFailed(fmt.Errorf("获取本地监控目标失败: %w", err))
+	}
 	var existingInApex []db.Domain
 	for _, d := range allDomains {
-		if checker.GetApexDomain(d.Host) == normApex {
+		if strings.EqualFold(checker.GetApexDomain(d.Host), normApex) {
 			existingInApex = append(existingInApex, d)
 		}
 	}
 
-	// 4. 对比找出在外部已删除或命中黑名单需要移除的子域名
-	var toDeleteIDs []int64
-	var deletedDomains []string
+	type pendingAction struct {
+		dom   db.Domain
+		count int
+		since time.Time
+	}
+	var adoptIDs, restoreIDs, deleteIDs []int64
+	var deletedDomains, restoredDomains, pendingDomains []string
+	var pendingActions []pendingAction
+	now := time.Now().UTC()
+
 	for _, dom := range existingInApex {
 		hLower := strings.ToLower(dom.Host)
-		if allowedMap[hLower] {
-			// 子域名默认不检测域名注册日期/到期：若存量子域名历史开启了 check_domain，自动校正关闭
+		inAllowed := allowedMap[hLower]
+		source := strings.ToLower(strings.TrimSpace(dom.Source))
+		rootProtected := hLower == normApex && (dom.CheckDomain || checkDomain)
+
+		// Legacy rows with empty source are adopted only when they still exist in DNS.
+		if source == "" || source == "legacy" {
+			if inAllowed {
+				adoptIDs = append(adoptIDs, dom.ID)
+			}
+			continue
+		}
+		if source == "manual" {
+			continue
+		}
+		if source != "dns_sync" {
+			continue
+		}
+		owned := false
+		if syncConfigID > 0 {
+			owned = dom.SyncConfigID == syncConfigID || dom.SyncConfigID == 0
+		} else {
+			owned = dom.SyncConfigID == 0
+		}
+		if !owned {
+			continue
+		}
+
+		if inAllowed {
+			if dom.SyncPendingDelete {
+				restoreIDs = append(restoreIDs, dom.ID)
+				restoredDomains = append(restoredDomains, dom.Host)
+			}
 			if !checker.IsApexDomain(dom.Host) && dom.CheckDomain {
-				dom.CheckDomain = false
 				_ = s.db.UpdateDomainCheckDomain(dom.ID, false)
 			}
 			continue
 		}
-		// 特殊保护：根域名本身且配置了 check_domain 或本次配置需要 check_domain，保留作为 RDAP 注册到期监控，不误删
-		if hLower == normApex && (dom.CheckDomain || checkDomain) {
+		if rootProtected {
 			continue
 		}
-		toDeleteIDs = append(toDeleteIDs, dom.ID)
-		deletedDomains = append(deletedDomains, dom.Host)
-	}
-
-	// 5. 执行删除失效子域名
-	if len(toDeleteIDs) > 0 {
-		if err := s.db.BatchDeleteDomains(toDeleteIDs); err != nil {
-			return nil, fmt.Errorf("删除失效监控目标失败: %w", err)
+		if dom.SyncPendingDelete {
+			newCount := dom.SyncMissingCount + 1
+			since := now
+			if dom.SyncMissingSince != nil {
+				since = *dom.SyncMissingSince
+			}
+			if newCount >= 2 || now.Sub(since) >= time.Duration(graceHours)*time.Hour {
+				deleteIDs = append(deleteIDs, dom.ID)
+				deletedDomains = append(deletedDomains, dom.Host)
+			} else {
+				pendingActions = append(pendingActions, pendingAction{dom: dom, count: newCount, since: since})
+				pendingDomains = append(pendingDomains, dom.Host)
+			}
+		} else {
+			pendingActions = append(pendingActions, pendingAction{dom: dom, count: 1, since: now})
+			pendingDomains = append(pendingDomains, dom.Host)
 		}
-		log.Printf("[Argus] DNS API 同步 [%s]: 成功移除 %d 个失效/已删除监控目标: %v", normApex, len(toDeleteIDs), deletedDomains)
 	}
 
-	// 6. 执行批量导入新增与已有保留
+	// 5. Mass-delete protection. Block pending/delete changes if too many owned targets disappear at once.
+	ownedTotal := 0
+	for _, dom := range existingInApex {
+		if strings.EqualFold(dom.Source, "dns_sync") {
+			ownedTotal++
+		}
+	}
+	candidateCount := len(deleteIDs) + len(pendingActions)
+	blockedReason := ""
+	if ownedTotal > 0 && candidateCount > 0 && maxDeletePercent > 0 && candidateCount*100/ownedTotal > maxDeletePercent {
+		blockedReason = fmt.Sprintf("本次将移除或待删除 %d/%d 个同步目标，超过阈值 %d%%，已阻断删除", candidateCount, ownedTotal, maxDeletePercent)
+		deleteIDs = nil
+		deletedDomains = nil
+		pendingActions = nil
+		pendingDomains = nil
+		s.db.AddDNSSyncChange(runID, syncConfigID, 0, normApex, "blocked", blockedReason)
+	}
+
+	// 6. Apply ownership adoption.
+	for _, id := range adoptIDs {
+		_ = s.db.UpdateDomainSyncOwner(id, "dns_sync", syncConfigID)
+		if dom, derr := s.db.GetDomainByID(id); derr == nil && dom != nil {
+			s.db.AddDNSSyncChange(runID, syncConfigID, id, dom.Host, "adopt", "旧数据自动归属同步规则")
+		}
+	}
+	// 7. Restore pending targets that returned to DNS.
+	for _, id := range restoreIDs {
+		_ = s.db.ClearDomainSyncPending(id)
+		if dom, derr := s.db.GetDomainByID(id); derr == nil && dom != nil {
+			s.db.AddDNSSyncChange(runID, syncConfigID, id, dom.Host, "restore", "DNS 记录恢复，已取消待删除")
+		}
+	}
+	// 8. Mark newly missing targets as pending delete.
+	for _, pa := range pendingActions {
+		_ = s.db.MarkDomainSyncPending(pa.dom.ID, pa.since, pa.count)
+		s.db.AddDNSSyncChange(runID, syncConfigID, pa.dom.ID, pa.dom.Host, "pending_delete", "DNS 记录缺失，等待下次同步或宽限期")
+	}
+	// 9. Delete confirmed missing targets.
+	if len(deleteIDs) > 0 {
+		if err := s.db.BatchDeleteDomains(deleteIDs); err != nil {
+			return finishFailed(fmt.Errorf("删除失效监控目标失败: %w", err))
+		}
+		for _, dom := range existingInApex {
+			for _, id := range deleteIDs {
+				if dom.ID == id {
+					s.db.AddDNSSyncChange(runID, syncConfigID, id, dom.Host, "delete", "DNS 记录持续缺失，执行删除")
+				}
+			}
+		}
+		log.Printf("[Argus] DNS API 同步 [%s]: 成功移除 %d 个失效/已删除监控目标: %v", normApex, len(deleteIDs), deletedDomains)
+	}
+
+	// 10. Add new allowed targets, preserving existing targets untouched.
 	port := strings.TrimSpace(defaultPort)
 	if port == "" {
 		port = "443"
@@ -2470,63 +2634,90 @@ func (s *Server) ExecuteDNSSync(
 	if checkSSL != nil {
 		bCheckSSL = *checkSSL
 	}
-
 	var items []db.DomainImportItem
 	for _, dom := range allowed {
-		// 子域名默认不检测注册日期/到期，仅主域名检测
 		isApex := checker.IsApexDomain(dom)
 		domCheckDomain := isApex && checkDomain
 		items = append(items, db.DomainImportItem{
-			Host:        dom,
-			Port:        port,
-			CheckSSL:    &bCheckSSL,
-			CheckDomain: domCheckDomain,
-			IsPinned:    checker.IsRootOrWWW(dom),
+			Host:         dom,
+			Port:         port,
+			CheckSSL:     &bCheckSSL,
+			CheckDomain:  domCheckDomain,
+			IsPinned:     checker.IsRootOrWWW(dom),
+			Source:       "dns_sync",
+			SyncConfigID: syncConfigID,
 		})
 	}
-
 	res, err := s.db.BatchAddDomains(items)
 	if err != nil {
-		return nil, fmt.Errorf("导入监控目标失败: %w", err)
+		return finishFailed(fmt.Errorf("导入监控目标失败: %w", err))
+	}
+	for _, id := range res.NewIDs {
+		if dom, derr := s.db.GetDomainByID(id); derr == nil && dom != nil {
+			s.db.AddDNSSyncChange(runID, syncConfigID, id, dom.Host, "add", "DNS 同步新增")
+		}
 	}
 
-	// 7. 新增目标立即异步触发单次检测
-	if len(res.NewIDs) > 0 && s.checkSingle != nil {
+	// 11. Trigger immediate checks for new and restored targets (pending-delete targets are skipped).
+	checkIDs := append([]int64{}, res.NewIDs...)
+	checkIDs = append(checkIDs, restoreIDs...)
+	if len(checkIDs) > 0 && s.checkSingle != nil {
 		go func(ids []int64) {
 			for _, id := range ids {
 				dom, err := s.db.GetDomainByID(id)
-				if err == nil {
+				if err == nil && dom != nil {
 					_, _ = s.checkSingle(dom)
 				}
 			}
-		}(res.NewIDs)
+		}(checkIDs)
 	}
 
-	// 8. 组装同步结果信息
-	var statusMsg string
+	// 12. Build result and audit message.
+	status := "success"
+	if blockedReason != "" {
+		status = "blocked"
+	}
+	var parts []string
+	parts = append(parts, fmt.Sprintf("新增 %d 个目标", res.Added))
+	if len(restoredDomains) > 0 {
+		parts = append(parts, fmt.Sprintf("恢复 %d 个待删除目标", len(restoredDomains)))
+	}
 	if len(deletedDomains) > 0 {
-		statusMsg = fmt.Sprintf("DNS 同步完成：新增 %d 个目标，移除 %d 个已删除目标，保留 %d 个已有目标，过滤 %d 个黑名单子域名",
-			res.Added, len(deletedDomains), res.Skipped, len(blocked))
-	} else {
-		statusMsg = fmt.Sprintf("DNS 同步完成：新增 %d 个目标，保留 %d 个已有目标，过滤 %d 个黑名单子域名",
-			res.Added, res.Skipped, len(blocked))
+		parts = append(parts, fmt.Sprintf("删除 %d 个失效目标", len(deletedDomains)))
 	}
-
+	if len(pendingDomains) > 0 {
+		parts = append(parts, fmt.Sprintf("标记 %d 个目标待删除", len(pendingDomains)))
+	}
+	parts = append(parts, fmt.Sprintf("保留 %d 个已有目标", res.Skipped))
+	parts = append(parts, fmt.Sprintf("过滤 %d 个黑名单子域名", len(blocked)))
+	statusMsg := "DNS 同步完成：" + strings.Join(parts, "，")
+	if blockedReason != "" {
+		statusMsg = "DNS 同步已阻断删除：" + blockedReason + "；" + strings.Join(parts, "，")
+	}
+	_ = s.db.FinishDNSSyncRun(runID, status, statusMsg, "", len(rawNames), len(allowed), len(blocked), res.Added, len(pendingDomains), len(restoredDomains), len(deletedDomains))
 	if syncConfigID > 0 {
 		_ = s.db.UpdateDNSSyncResult(syncConfigID, statusMsg, time.Now().UTC())
 	}
+	s.configChanged()
 
 	return &SyncDNSResult{
-		TotalFetched:   len(rawNames),
-		AllowedCount:   len(allowed),
-		BlockedCount:   len(blocked),
-		Added:          res.Added,
-		Deleted:        len(deletedDomains),
-		Skipped:        res.Skipped,
-		NewIDs:         res.NewIDs,
-		DeletedDomains: deletedDomains,
-		BlockedDomains: blocked,
-		Message:        statusMsg,
+		TotalFetched:    len(rawNames),
+		AllowedCount:    len(allowed),
+		BlockedCount:    len(blocked),
+		Added:           res.Added,
+		Deleted:         len(deletedDomains),
+		PendingDelete:   len(pendingDomains),
+		Restored:        len(restoredDomains),
+		Skipped:         res.Skipped,
+		Blocked:         blockedReason != "",
+		BlockedReason:   blockedReason,
+		RunID:           runID,
+		NewIDs:          res.NewIDs,
+		DeletedDomains:  deletedDomains,
+		PendingDomains:  pendingDomains,
+		RestoredDomains: restoredDomains,
+		BlockedDomains:  blocked,
+		Message:         statusMsg,
 	}, nil
 }
 
@@ -2588,16 +2779,23 @@ func (s *Server) handleSyncDNSNow(w http.ResponseWriter, r *http.Request) {
 	}
 
 	jsonResponse(w, http.StatusOK, map[string]interface{}{
-		"success":         true,
-		"total_fetched":   res.TotalFetched,
-		"allowed_count":   res.AllowedCount,
-		"blocked_count":   res.BlockedCount,
-		"added":           res.Added,
-		"deleted":         res.Deleted,
-		"skipped":         res.Skipped,
-		"deleted_domains": res.DeletedDomains,
-		"blocked_domains": res.BlockedDomains,
-		"message":         res.Message,
+		"success":          true,
+		"total_fetched":    res.TotalFetched,
+		"allowed_count":    res.AllowedCount,
+		"blocked_count":    res.BlockedCount,
+		"added":            res.Added,
+		"deleted":          res.Deleted,
+		"pending_delete":   res.PendingDelete,
+		"restored":         res.Restored,
+		"skipped":          res.Skipped,
+		"blocked":          res.Blocked,
+		"blocked_reason":   res.BlockedReason,
+		"run_id":           res.RunID,
+		"deleted_domains":  res.DeletedDomains,
+		"pending_domains":  res.PendingDomains,
+		"restored_domains": res.RestoredDomains,
+		"blocked_domains":  res.BlockedDomains,
+		"message":          res.Message,
 	})
 }
 
@@ -2622,7 +2820,7 @@ func (s *Server) SyncDNSTasksForConfig(c *db.DNSSyncConfig) (*SyncDNSResult, err
 	}
 
 	bCheckSSL := true
-	res, err := s.ExecuteDNSSync(c.Domain, cfg, c.Blacklist, c.DefaultPort, &bCheckSSL, c.CheckDomain, c.ID)
+	res, err := s.executeDNSSync(c.Domain, cfg, c.Blacklist, c.DefaultPort, &bCheckSSL, c.CheckDomain, c.ID, "scheduled")
 	if err != nil {
 		_ = s.db.UpdateDNSSyncResult(c.ID, err.Error(), time.Now().UTC())
 		return nil, err
@@ -2691,6 +2889,9 @@ func (s *Server) RunApexCheckAndSync(apex string) (*ApexCheckResult, error) {
 
 	var apexTargets []db.Domain
 	for _, d := range allDomains {
+		if d.SyncPendingDelete {
+			continue
+		}
 		if checker.GetApexDomain(d.Host) == normApex {
 			apexTargets = append(apexTargets, d)
 		}

@@ -16,12 +16,12 @@ type GoDaddyProvider struct{}
 
 func init() {
 	RegisterProvider(&GoDaddyProvider{}, ProviderMeta{
-		Type:        "godaddy",
-		Name:        "GoDaddy DNS",
-		Description: "GoDaddy 域名与 DNS 解析 API (Key & Secret)",
-		AuthFields:  []string{"auth_key", "auth_secret"},
-		KeyLabel:    "API Key",
-		SecretLabel: "API Secret",
+		Type:                "godaddy",
+		Name:                "GoDaddy DNS",
+		Description:         "GoDaddy 域名与 DNS 解析 API (Key & Secret)",
+		AuthFields:          []string{"auth_key", "auth_secret"},
+		KeyLabel:            "API Key",
+		SecretLabel:         "API Secret",
 		ZoneLabel:           "域名（无需额外 ZoneID）",
 		DocURL:              "https://developer.godaddy.com/doc/endpoint/domains#/v1/recordGet",
 		RequiredPermissions: "需申请 Production 生产环境 API Key & Secret，具备 Domains 读取权限",
@@ -53,7 +53,7 @@ func (p *GoDaddyProvider) FetchRecords(ctx context.Context, cfg ProviderConfig, 
 	req.Header.Set("Authorization", fmt.Sprintf("sso-key %s:%s", key, secret))
 	req.Header.Set("Accept", "application/json")
 
-	client := &http.Client{Timeout: DefaultTimeout}
+	client := NewHTTPClient()
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("请求 GoDaddy API 失败: %w", err)
@@ -100,12 +100,12 @@ type DigitalOceanProvider struct{}
 
 func init() {
 	RegisterProvider(&DigitalOceanProvider{}, ProviderMeta{
-		Type:        "digitalocean",
-		Name:        "DigitalOcean DNS",
-		Description: "DigitalOcean Networking Domains API",
-		AuthFields:  []string{"auth_key"},
-		KeyLabel:    "Personal Access Token",
-		SecretLabel: "留空即可",
+		Type:                "digitalocean",
+		Name:                "DigitalOcean DNS",
+		Description:         "DigitalOcean Networking Domains API",
+		AuthFields:          []string{"auth_key"},
+		KeyLabel:            "Personal Access Token",
+		SecretLabel:         "留空即可",
 		ZoneLabel:           "域名（无需额外 ZoneID）",
 		DocURL:              "https://docs.digitalocean.com/reference/api/api-reference/#tag/Domain-Records",
 		RequiredPermissions: "Personal Access Token 需勾选 Read (只读) 权限",
@@ -137,7 +137,7 @@ func (p *DigitalOceanProvider) FetchRecords(ctx context.Context, cfg ProviderCon
 		return nil, fmt.Errorf("DigitalOcean Personal Access Token 不能为空")
 	}
 
-	client := &http.Client{Timeout: DefaultTimeout}
+	client := NewHTTPClient()
 	page := 1
 	var records []Record
 
@@ -197,12 +197,12 @@ type VultrProvider struct{}
 
 func init() {
 	RegisterProvider(&VultrProvider{}, ProviderMeta{
-		Type:        "vultr",
-		Name:        "Vultr DNS",
-		Description: "Vultr 云平台 DNS API",
-		AuthFields:  []string{"auth_key"},
-		KeyLabel:    "API Key",
-		SecretLabel: "留空即可",
+		Type:                "vultr",
+		Name:                "Vultr DNS",
+		Description:         "Vultr 云平台 DNS API",
+		AuthFields:          []string{"auth_key"},
+		KeyLabel:            "API Key",
+		SecretLabel:         "留空即可",
 		ZoneLabel:           "域名（无需额外 ZoneID）",
 		DocURL:              "https://www.vultr.com/api/#tag/dns",
 		RequiredPermissions: "需在 Vultr 账户后台生成 API Key，并将服务器外网 IP 加入访问白名单",
@@ -235,7 +235,7 @@ func (p *VultrProvider) FetchRecords(ctx context.Context, cfg ProviderConfig, do
 		return nil, fmt.Errorf("Vultr API Key 不能为空")
 	}
 
-	client := &http.Client{Timeout: DefaultTimeout}
+	client := NewHTTPClient()
 	cursor := ""
 	var records []Record
 

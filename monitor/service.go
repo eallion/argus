@@ -13,6 +13,7 @@ import (
 	"argus/checker"
 	"argus/db"
 	"argus/notifier"
+	"argus/renewal"
 )
 
 const defaultCheckConcurrency = 10
@@ -69,6 +70,9 @@ func (s *Service) WakeScheduler() {
 
 // CheckDomain checks one target with bounded concurrency and per-target singleflight.
 func (s *Service) CheckDomain(ctx context.Context, dom *db.Domain) (*db.Domain, error) {
+	if dom != nil && dom.SyncPendingDelete {
+		return dom, nil
+	}
 	select {
 	case s.checkSem <- struct{}{}:
 		defer func() { <-s.checkSem }()
@@ -252,9 +256,66 @@ func (s *Service) checkDomain(ctx context.Context, dom *db.Domain) (*db.Domain, 
 
 	updated, err := s.db.GetDomainByID(dom.ID)
 	if err == nil && updated != nil {
+		s.detectRenewalIfNeeded(ctx, updated)
+		if refreshed, rerr := s.db.GetDomainByID(dom.ID); rerr == nil && refreshed != nil {
+			updated = refreshed
+		}
 		s.broadcast("domain_updated", map[string]interface{}{"id": updated.ID, "host": updated.Host})
 	}
 	return updated, err
+}
+
+func (s *Service) detectRenewalIfNeeded(ctx context.Context, dom *db.Domain) {
+	if dom == nil || dom.RenewalManual {
+		return
+	}
+	if dom.RenewalDetectedAt != nil && time.Since(*dom.RenewalDetectedAt) < 24*time.Hour {
+		return
+	}
+	apex := strings.ToLower(checker.GetApexDomain(dom.Host))
+	if apex == "" {
+		apex = strings.ToLower(dom.Host)
+	}
+	var creds []renewal.Credential
+	seen := make(map[string]bool)
+	addCred := func(providerType, key, secret, zoneID string, extra map[string]string) {
+		pt := strings.ToLower(strings.TrimSpace(providerType))
+		if pt == "" || strings.TrimSpace(key) == "" {
+			return
+		}
+		sig := pt + "|" + key + "|" + secret + "|" + zoneID
+		if seen[sig] {
+			return
+		}
+		seen[sig] = true
+		creds = append(creds, renewal.Credential{ProviderType: pt, AuthKey: key, AuthSecret: secret, ZoneID: zoneID, Extra: extra})
+	}
+	if configs, err := s.db.ListDNSSyncConfigs(); err == nil {
+		for _, c := range configs {
+			if c.ProviderID <= 0 || !strings.EqualFold(strings.TrimRight(strings.ToLower(c.Domain), "."), apex) {
+				continue
+			}
+			if p, perr := s.db.GetDNSProviderByID(c.ProviderID); perr == nil && p != nil {
+				addCred(p.ProviderType, p.AuthKey, p.AuthSecret, c.ZoneID, nil)
+			}
+		}
+	}
+	if platformCreds, err := s.db.ListPlatformCredentials(); err == nil {
+		for _, p := range platformCreds {
+			addCred(p.Platform, p.AuthKey, p.AuthSecret, "", nil)
+		}
+	}
+
+	det := renewal.Detect(ctx, dom.Host, dom.Port, creds)
+	now := time.Now().UTC()
+	if det.Mode != "" {
+		_ = s.db.UpdateDomainRenewal(dom.ID, det.Platform, det.Mode, det.Source, false, det.FailureAlertDays, &now, det.MetaJSON())
+		return
+	}
+	// Cache empty detection attempt to avoid API calls on every check, preserving previous known platform.
+	if dom.RenewalPlatform != "" || dom.RenewalMode != "" || dom.RenewalDetectedAt == nil {
+		_ = s.db.UpdateDomainRenewal(dom.ID, dom.RenewalPlatform, dom.RenewalMode, dom.RenewalSource, false, dom.RenewalFailureAlertDays, &now, dom.RenewalMeta)
+	}
 }
 
 func statusForDays(expired bool, daysLeft, maxTier int) string {

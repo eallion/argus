@@ -3,7 +3,9 @@ import {
   Badge,
   Banner,
   Button,
+  Input,
   Loader,
+  Select,
   Table,
 } from "@cloudflare/kumo";
 import {
@@ -27,7 +29,7 @@ import {
   parseSSLDetails,
   type CertIndex,
 } from "../utils";
-import { historyApi } from "../api";
+import { historyApi, renewalApi } from "../api";
 import { toast } from "../toast";
 import { Modal } from "./ui";
 
@@ -43,6 +45,7 @@ interface CertDialogProps {
   certIndex?: CertIndex;
   onClose: () => void;
   onJumpToDomain: (domainId: number) => void;
+  onRenewalChange?: () => void;
 }
 
 interface MetaItemProps {
@@ -70,9 +73,15 @@ export function CertDialog({
   certIndex,
   onClose,
   onJumpToDomain,
+  onRenewalChange,
 }: CertDialogProps) {
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [policies, setPolicies] = useState<Array<{ platform: string; name: string; failure_alert_days: number }>>([]);
+  const [renewalPlatform, setRenewalPlatform] = useState("");
+  const [renewalMode, setRenewalMode] = useState("auto");
+  const [failureDays, setFailureDays] = useState("7");
+  const [renewalSaving, setRenewalSaving] = useState(false);
 
   const open = !!target;
   const sourceDom = target
@@ -137,6 +146,17 @@ export function CertDialog({
   const dnsNames = classification.dnsNames || [];
 
   useEffect(() => {
+    renewalApi.policies().then((res) => setPolicies(res.policies || [])).catch(() => setPolicies([]));
+  }, []);
+
+  useEffect(() => {
+    if (!sourceDom) return;
+    setRenewalPlatform(sourceDom.renewal_platform || "");
+    setRenewalMode(sourceDom.renewal_mode === "manual" ? "manual" : "auto");
+    setFailureDays(String(sourceDom.renewal_failure_alert_days || 7));
+  }, [sourceDom?.id, sourceDom?.renewal_platform, sourceDom?.renewal_mode, sourceDom?.renewal_failure_alert_days]);
+
+  useEffect(() => {
     if (!open || !sourceDom) {
       setHistory([]);
       return;
@@ -155,6 +175,27 @@ export function CertDialog({
       cancelled = true;
     };
   }, [open, sourceDom?.id]);
+
+  const saveRenewal = async (reset = false) => {
+    if (!sourceDom) return;
+    setRenewalSaving(true);
+    try {
+      await renewalApi.setDomain(sourceDom.id, reset
+        ? { reset: true, mode: "auto" }
+        : {
+            platform: renewalPlatform,
+            mode: renewalMode as "auto" | "manual",
+            failure_alert_days: Number(failureDays) || 0,
+          });
+      toast(reset ? "已恢复自动识别/普通监控" : "自动续期覆盖已保存", "success");
+      onRenewalChange?.();
+      onClose();
+    } catch {
+      // handled centrally
+    } finally {
+      setRenewalSaving(false);
+    }
+  };
 
   const copyFingerprint = async () => {
     if (!activeFP) return;
@@ -433,6 +474,81 @@ export function CertDialog({
           </div>
         )}
       </section>
+
+      {sourceDom && (
+        <section className="mt-5 rounded-lg border border-kumo-line bg-kumo-recessed p-3">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-kumo-strong">
+              <ShieldCheck size={16} />
+              自动续期平台
+            </h3>
+            <div className="flex flex-wrap gap-1.5">
+              {sourceDom.renewal_platform && (
+                <Badge variant={sourceDom.renewal_mode === "auto" ? "success" : "secondary"}>
+                  {policies.find((p) => p.platform === sourceDom.renewal_platform)?.name || sourceDom.renewal_platform}
+                </Badge>
+              )}
+              {sourceDom.renewal_mode && (
+                <Badge variant={sourceDom.renewal_mode === "auto" ? "success" : sourceDom.renewal_mode === "suspected" ? "warning" : "neutral"}>
+                  {sourceDom.renewal_mode === "auto" ? "自动续期" : sourceDom.renewal_mode === "suspected" ? "疑似平台托管" : "手动续期"}
+                </Badge>
+              )}
+              <Badge variant="neutral">{sourceDom.renewal_source || "未识别"}</Badge>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-end gap-2">
+            <Select
+              aria-label="自动续期平台"
+              className="min-w-40 flex-1"
+              value={renewalPlatform}
+              onValueChange={(v) => setRenewalPlatform(v ?? "")}
+              placeholder="选择平台"
+              items={[
+                { value: "", label: "未指定平台" },
+                ...policies.map((p) => ({ value: p.platform, label: p.name })),
+              ]}
+            />
+            <Select
+              aria-label="续期模式"
+              className="w-32"
+              value={renewalMode}
+              onValueChange={(v) => setRenewalMode(v ?? "auto")}
+              items={[
+                { value: "auto", label: "自动续期" },
+                { value: "manual", label: "手动续期" },
+              ]}
+            />
+            <Input
+              aria-label="续期失败告警天数"
+              className="w-32"
+              type="number"
+              min={0}
+              max={365}
+              value={failureDays}
+              onChange={(e) => setFailureDays(e.target.value)}
+            />
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={renewalSaving}
+              onClick={() => void saveRenewal(false)}
+            >
+              保存覆盖
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={renewalSaving || !sourceDom.renewal_manual}
+              onClick={() => void saveRenewal(true)}
+            >
+              恢复自动识别
+            </Button>
+          </div>
+          <p className="mt-2 text-xs text-kumo-subtle">
+            API 识别优先；无凭据时通过 CNAME/响应头仅标记“疑似”，不会压掉告警。识别为自动续期后，仅在平台续期窗口过期仍未换证时告警。
+          </p>
+        </section>
+      )}
 
       <section>
         <div className="mb-2.5 flex items-center justify-between gap-2">

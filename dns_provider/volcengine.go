@@ -20,12 +20,12 @@ type VolcengineProvider struct{}
 
 func init() {
 	RegisterProvider(&VolcengineProvider{}, ProviderMeta{
-		Type:        "volcengine",
-		Name:        "火山引擎 DNS",
-		Description: "火山引擎 (Volcano Engine) 云解析 DNS 权威解析 API",
-		AuthFields:  []string{"auth_key", "auth_secret"},
-		KeyLabel:    "AccessKey ID (AK)",
-		SecretLabel: "Secret Access Key (SK)",
+		Type:                "volcengine",
+		Name:                "火山引擎 DNS",
+		Description:         "火山引擎 (Volcano Engine) 云解析 DNS 权威解析 API",
+		AuthFields:          []string{"auth_key", "auth_secret"},
+		KeyLabel:            "AccessKey ID (AK)",
+		SecretLabel:         "Secret Access Key (SK)",
 		ZoneLabel:           "ZID / 域名 ID (数字，可选/自动查找)",
 		DocURL:              "https://www.volcengine.com/docs/6758/107054",
 		RequiredPermissions: "IAM 访问策略需包含系统策略 DNSReadOnlyAccess (包含 dns:ListZones 与 dns:ListRecords 只读权限)",
@@ -85,7 +85,7 @@ func (p *VolcengineProvider) FetchRecords(ctx context.Context, cfg ProviderConfi
 		return nil, fmt.Errorf("目标主域名不能为空")
 	}
 
-	client := &http.Client{Timeout: DefaultTimeout}
+	client := NewHTTPClient()
 
 	// 1. 获取 ZID (Zone ID)
 	zid := strings.TrimSpace(cfg.ZoneID)

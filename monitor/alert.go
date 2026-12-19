@@ -13,6 +13,7 @@ import (
 	"argus/checker"
 	"argus/db"
 	"argus/notifier"
+	"argus/renewal"
 )
 
 func parseAlertThresholds(raw string) []int {
@@ -319,9 +320,42 @@ func (s *Service) processDomainAlert(updated *db.Domain) {
 	newSSLAt := updated.LastAlertSSLAt
 	var sslTierLabel string
 	if updated.CheckSSL {
-		shouldNotifySSL, newSSLTier, newSSLAt, sslTierLabel = evaluateTargetAlert(
-			updated.SSLStatus, updated.SSLDaysLeft, updated.LastAlertSSLTier, updated.LastAlertSSLAt, ruleMode, tiers, now,
-		)
+		if updated.RenewalMode == renewal.ModeAuto {
+			failureDays := renewal.FailureAlertDays(updated.RenewalPlatform, updated.RenewalFailureAlertDays)
+			switch updated.SSLStatus {
+			case "error", "expired", "skipped":
+				shouldNotifySSL, newSSLTier, newSSLAt, sslTierLabel = evaluateTargetAlert(
+					updated.SSLStatus, updated.SSLDaysLeft, updated.LastAlertSSLTier, updated.LastAlertSSLAt, ruleMode, tiers, now,
+				)
+			default:
+				if updated.SSLDaysLeft <= failureDays {
+					// Delayed renewal-failure alert: only fire after the platform's expected renewal window has passed.
+					needNotify := false
+					switch ruleMode {
+					case "daily":
+						needNotify = updated.LastAlertSSLAt == nil || now.Sub(*updated.LastAlertSSLAt) >= 20*time.Hour || now.Format("2006-01-02") != updated.LastAlertSSLAt.Format("2006-01-02")
+					default:
+						needNotify = updated.LastAlertSSLTier != failureDays || updated.LastAlertSSLAt == nil
+					}
+					if needNotify {
+						shouldNotifySSL = true
+						newSSLTier = failureDays
+						newSSLAt = &now
+						sslTierLabel = fmt.Sprintf("平台自动续期未完成 (剩余≤%d天)", failureDays)
+					} else {
+						newSSLTier = failureDays
+						newSSLAt = updated.LastAlertSSLAt
+					}
+				} else {
+					newSSLTier = 0
+					newSSLAt = nil
+				}
+			}
+		} else {
+			shouldNotifySSL, newSSLTier, newSSLAt, sslTierLabel = evaluateTargetAlert(
+				updated.SSLStatus, updated.SSLDaysLeft, updated.LastAlertSSLTier, updated.LastAlertSSLAt, ruleMode, tiers, now,
+			)
+		}
 	} else {
 		newSSLTier = 0
 		newSSLAt = nil
@@ -340,7 +374,7 @@ func (s *Service) processDomainAlert(updated *db.Domain) {
 		newDomainAt = nil
 	}
 
-	certChangedAlert := updated.CheckSSL && updated.SSLCertChanged && updated.SSLCertFingerprint != "" && updated.LastAlertCertFP != updated.SSLCertFingerprint
+	certChangedAlert := updated.CheckSSL && updated.RenewalMode != renewal.ModeAuto && updated.SSLCertChanged && updated.SSLCertFingerprint != "" && updated.LastAlertCertFP != updated.SSLCertFingerprint
 	if certChangedAlert {
 		shouldNotifySSL = true
 		sslTierLabel = "证书变更"
@@ -378,11 +412,14 @@ func (s *Service) processDomainAlert(updated *db.Domain) {
 
 // CheckAndAlert checks one domain and runs the alert pipeline.
 func (s *Service) CheckAndAlert(ctx context.Context, d *db.Domain) (*db.Domain, error) {
+	if d != nil && d.SyncPendingDelete {
+		return d, nil
+	}
 	updated, err := s.CheckDomain(ctx, d)
 	if err != nil {
 		return nil, err
 	}
-	if updated != nil {
+	if updated != nil && !updated.SyncPendingDelete {
 		s.processDomainAlert(updated)
 	}
 	return updated, nil

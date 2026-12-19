@@ -591,6 +591,7 @@ export default function App() {
         domains={domains}
         onClose={() => setCertTarget(null)}
         onJumpToDomain={handleJumpToDomain}
+        onRenewalChange={() => void refreshDomains(false)}
       />
 
       <NotificationCenter

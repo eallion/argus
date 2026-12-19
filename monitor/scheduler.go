@@ -72,6 +72,9 @@ func (s *Service) RunAllChecks(ctx context.Context) {
 		}()
 	}
 	for _, d := range shuffled {
+		if d.SyncPendingDelete {
+			continue
+		}
 		select {
 		case <-ctx.Done():
 			close(jobs)
@@ -203,6 +206,10 @@ func (s *Service) StartScheduler(ctx context.Context, hooks SchedulerHooks) {
 			currentIDs := make(map[int64]bool, len(domains))
 			for _, d := range domains {
 				currentIDs[d.ID] = true
+				if d.SyncPendingDelete {
+					delete(subNextCheckMap, d.ID)
+					continue
+				}
 				dApex := strings.ToLower(checker.GetApexDomain(d.Host))
 				apexHasCron := apexCronMap[dApex] != ""
 				if d.CronSpec == "" && apexHasCron {

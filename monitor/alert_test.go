@@ -1,8 +1,14 @@
 package monitor
 
 import (
+	"context"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"argus/db"
+	"argus/notifier"
+	"argus/renewal"
 )
 
 func TestEvaluateTargetAlertTierOnce(t *testing.T) {
@@ -36,5 +42,59 @@ func TestParseAlertThresholds(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("got %v want %v", got, want)
 		}
+	}
+}
+
+func TestAutoRenewalDelayedFailureAlert(t *testing.T) {
+	database, err := db.InitDB(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	defer database.Close()
+	dom, err := database.AddDomain("cdn.example.com", "443", true, false, false, "", false, true, "")
+	if err != nil {
+		t.Fatalf("AddDomain: %v", err)
+	}
+	exp := time.Now().UTC().Add(5 * 24 * time.Hour)
+	if err := database.UpdateDomainCheckResultWithCert(dom.ID, 5, &exp, "Google Trust Services", "warning", "", "", "", "", false, nil, "", "", "", 0, nil, "skipped", ""); err != nil {
+		t.Fatalf("seed result: %v", err)
+	}
+	now := time.Now().UTC()
+	if err := database.UpdateDomainRenewal(dom.ID, "cloudflare", renewal.ModeAuto, renewal.SourceAPI, false, 7, &now, "{}"); err != nil {
+		t.Fatalf("set renewal: %v", err)
+	}
+	updated, _ := database.GetDomainByID(dom.ID)
+	svc := NewService(database, "test", func(string) *notifier.Notifier { return nil }, nil)
+	svc.processDomainAlert(updated)
+	_, total, _, err := database.GetNotifications(50, 0, false)
+	if err != nil {
+		t.Fatalf("notifications: %v", err)
+	}
+	if total != 1 {
+		t.Fatalf("expected 1 delayed-failure notification, got %d", total)
+	}
+}
+
+func TestPendingDeleteDomainDoesNotAlert(t *testing.T) {
+	database, err := db.InitDB(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	defer database.Close()
+	dom, err := database.AddDomain("gone.example.com", "443", true, false, false, "", false, false, "")
+	if err != nil {
+		t.Fatalf("AddDomain: %v", err)
+	}
+	if err := database.MarkDomainSyncPending(dom.ID, time.Now().UTC(), 1); err != nil {
+		t.Fatalf("mark pending: %v", err)
+	}
+	updated, _ := database.GetDomainByID(dom.ID)
+	svc := NewService(database, "test", func(string) *notifier.Notifier { return nil }, nil)
+	if _, err := svc.CheckAndAlert(context.Background(), updated); err != nil {
+		t.Fatalf("CheckAndAlert: %v", err)
+	}
+	_, total, _, err := database.GetNotifications(50, 0, false)
+	if err != nil || total != 0 {
+		t.Fatalf("pending-delete domain must not alert, total=%d err=%v", total, err)
 	}
 }

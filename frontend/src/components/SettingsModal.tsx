@@ -25,6 +25,7 @@ import {
   Warning,
 } from "@phosphor-icons/react";
 import { authApi, dnsApi, settingsApi } from "../api";
+import { PlatformCredentials } from "./PlatformCredentials";
 import type {
   AuthStatus,
   DNSProviderMeta,
@@ -1205,6 +1206,7 @@ export function SettingsModal(props: SettingsModalProps) {
                   </div>
                 )}
               </SectionCard>
+              <PlatformCredentials />
             </div>
           )}
 

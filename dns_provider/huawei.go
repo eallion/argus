@@ -13,12 +13,12 @@ type HuaweiProvider struct{}
 
 func init() {
 	RegisterProvider(&HuaweiProvider{}, ProviderMeta{
-		Type:        "huawei",
-		Name:        "华为云 DNS",
-		Description: "华为云云解析服务 (支持 IAM Token 或 API Token)",
-		AuthFields:  []string{"auth_key"},
-		KeyLabel:    "IAM Token (X-Auth-Token)",
-		SecretLabel: "地域 Region (如 cn-north-4，默认通用)",
+		Type:                "huawei",
+		Name:                "华为云 DNS",
+		Description:         "华为云云解析服务 (支持 IAM Token 或 API Token)",
+		AuthFields:          []string{"auth_key"},
+		KeyLabel:            "IAM Token (X-Auth-Token)",
+		SecretLabel:         "地域 Region (如 cn-north-4，默认通用)",
 		ZoneLabel:           "Zone ID (可选，留空则根据域名自动查询)",
 		DocURL:              "https://support.huaweicloud.com/api-dns/dns_api_64003.html",
 		RequiredPermissions: "IAM 用户权限需包含 DNS ReadOnlyAccess (云解析服务只读权限)",
@@ -65,7 +65,7 @@ func (p *HuaweiProvider) FetchRecords(ctx context.Context, cfg ProviderConfig, d
 	}
 
 	baseURL := fmt.Sprintf("https://dns.%s.myhuaweicloud.com", region)
-	client := &http.Client{Timeout: DefaultTimeout}
+	client := NewHTTPClient()
 
 	// 1. Get ZoneID if not provided
 	zoneID := strings.TrimSpace(cfg.ZoneID)

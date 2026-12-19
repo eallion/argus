@@ -71,6 +71,18 @@ export interface Domain {
   is_pinned: boolean;
   notify_disabled: boolean;
   cron_spec: string;
+  source?: string;
+  sync_config_id?: number;
+  sync_pending_delete?: boolean;
+  sync_missing_since?: string | null;
+  sync_missing_count?: number;
+  renewal_platform?: string;
+  renewal_mode?: string;
+  renewal_source?: string;
+  renewal_manual?: boolean;
+  renewal_failure_alert_days?: number;
+  renewal_detected_at?: string | null;
+  renewal_meta?: string;
   created_at: string;
   updated_at: string;
 }

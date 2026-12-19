@@ -21,12 +21,12 @@ type AliyunProvider struct{}
 
 func init() {
 	RegisterProvider(&AliyunProvider{}, ProviderMeta{
-		Type:        "aliyun",
-		Name:        "阿里云 DNS (Alidns)",
-		Description: "阿里云云解析 DNS 权威解析 API",
-		AuthFields:  []string{"auth_key", "auth_secret"},
-		KeyLabel:    "AccessKey ID",
-		SecretLabel: "AccessKey Secret",
+		Type:                "aliyun",
+		Name:                "阿里云 DNS (Alidns)",
+		Description:         "阿里云云解析 DNS 权威解析 API",
+		AuthFields:          []string{"auth_key", "auth_secret"},
+		KeyLabel:            "AccessKey ID",
+		SecretLabel:         "AccessKey Secret",
 		ZoneLabel:           "域名（自动匹配，无需额外 ZoneID）",
 		DocURL:              "https://help.aliyun.com/document_detail/29776.html",
 		RequiredPermissions: "RAM 访问控制策略需包含系统策略 AliyunDNSReadOnlyAccess (只读访问云解析 DNS 权限，包含 DescribeDomainRecords 等)",
@@ -99,7 +99,7 @@ func (p *AliyunProvider) FetchRecords(ctx context.Context, cfg ProviderConfig, d
 		return nil, fmt.Errorf("阿里云 AccessKey ID 和 AccessKey Secret 不能为空")
 	}
 
-	client := &http.Client{Timeout: DefaultTimeout}
+	client := NewHTTPClient()
 	page := 1
 	pageSize := 500
 	var allRecords []Record

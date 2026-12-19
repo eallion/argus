@@ -79,9 +79,20 @@ func TestExecuteDNSSync_DeleteSubdomains(t *testing.T) {
 		{Host: "deleted-sub.example.com", Port: "443", CheckSSL: &bTrue, CheckDomain: false},
 		{Host: "blocked-sub.example.com", Port: "443", CheckSSL: &bTrue, CheckDomain: false},
 		{Host: "api.other.org", Port: "443", CheckSSL: &bTrue, CheckDomain: false},
+		{Host: "manual-sub.example.com", Port: "443", CheckSSL: &bTrue, CheckDomain: false},
 	})
 	if err != nil {
 		t.Fatalf("BatchAddDomains failed: %v", err)
+	}
+	// Simulate pre-existing DNS-sync owned targets (except manual-sub and other.org).
+	allSeed, _ := database.GetAllDomains()
+	for _, d := range allSeed {
+		switch d.Host {
+		case "example.com", "www.example.com", "legacy-sub.example.com", "deleted-sub.example.com", "blocked-sub.example.com":
+			if err := database.UpdateDomainSyncOwner(d.ID, "dns_sync", 0); err != nil {
+				t.Fatalf("mark owner: %v", err)
+			}
+		}
 	}
 
 	// 执行同步，黑名单包含 "blocked-sub"
@@ -100,8 +111,8 @@ func TestExecuteDNSSync_DeleteSubdomains(t *testing.T) {
 	if res.Added != 1 {
 		t.Errorf("expected Added=1 (new-sub), got %d", res.Added)
 	}
-	if res.Deleted != 2 {
-		t.Errorf("expected Deleted=2 (deleted-sub and blocked-sub), got %d (deleted: %v)", res.Deleted, res.DeletedDomains)
+	if res.PendingDelete != 2 || res.Deleted != 0 {
+		t.Errorf("expected first sync to mark 2 pending and delete 0, got pending=%d deleted=%d", res.PendingDelete, res.Deleted)
 	}
 
 	// 验证数据库现有域名
@@ -147,11 +158,38 @@ func TestExecuteDNSSync_DeleteSubdomains(t *testing.T) {
 		t.Errorf("www.example.com should have CheckDomain=false")
 	}
 
-	if hosts["deleted-sub.example.com"] {
-		t.Errorf("deleted-sub.example.com should have been deleted!")
+	if !hosts["manual-sub.example.com"] {
+		t.Errorf("manual-sub.example.com should never be deleted by sync")
 	}
-	if hosts["blocked-sub.example.com"] {
-		t.Errorf("blocked-sub.example.com should have been deleted!")
+	if !hosts["deleted-sub.example.com"] || !hosts["blocked-sub.example.com"] {
+		t.Errorf("missing targets should only be pending on first sync")
+	}
+	for _, d := range all {
+		if (d.Host == "deleted-sub.example.com" || d.Host == "blocked-sub.example.com") && !d.SyncPendingDelete {
+			t.Errorf("%s should be marked pending delete", d.Host)
+		}
+	}
+
+	// 第二次同步确认删除待删除目标；手动目标必须保留。
+	res2, err := srv.ExecuteDNSSync("example.com", cfg, blacklist, "443", &bTrue, true, 0)
+	if err != nil {
+		t.Fatalf("second ExecuteDNSSync failed: %v", err)
+	}
+	if res2.Deleted != 2 {
+		t.Errorf("expected second sync to delete 2 pending targets, got %d", res2.Deleted)
+	}
+	afterAll, _ := database.GetAllDomains()
+	foundManual := false
+	for _, d := range afterAll {
+		if d.Host == "deleted-sub.example.com" || d.Host == "blocked-sub.example.com" {
+			t.Errorf("%s should be deleted after second confirmation sync", d.Host)
+		}
+		if d.Host == "manual-sub.example.com" {
+			foundManual = true
+		}
+	}
+	if !foundManual {
+		t.Errorf("manual target must not be deleted")
 	}
 
 	// 测试 RunApexCheckAndSync 巡检
@@ -161,8 +199,8 @@ func TestExecuteDNSSync_DeleteSubdomains(t *testing.T) {
 		t.Fatalf("RunApexCheckAndSync failed: %v", err)
 	}
 
-	if apexRes.CheckCount != 4 {
-		t.Errorf("expected 4 targets checked under example.com, got %d", apexRes.CheckCount)
+	if apexRes.CheckCount != 5 {
+		t.Errorf("expected 5 targets checked under example.com, got %d", apexRes.CheckCount)
 	}
 
 	for _, checked := range checkedDomains {

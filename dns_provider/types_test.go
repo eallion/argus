@@ -17,9 +17,9 @@ func TestFilterBlacklist(t *testing.T) {
 	}
 
 	blacklist := []string{
-		"mail",              // prefix match
-		"smtp.example.com",  // exact match
-		"dev-*",             // prefix wildcard
+		"mail",               // prefix match
+		"smtp.example.com",   // exact match
+		"dev-*",              // prefix wildcard
 		"*.corp.example.com", // wildcard sub
 	}
 

@@ -15,12 +15,12 @@ type AliyunESAProvider struct{}
 
 func init() {
 	RegisterProvider(&AliyunESAProvider{}, ProviderMeta{
-		Type:        "aliyun_esa",
-		Name:        "阿里云 ESA (边缘安全加速)",
-		Description: "阿里云边缘安全加速 ESA 站点与 DNS 记录解析 API",
-		AuthFields:  []string{"auth_key", "auth_secret"},
-		KeyLabel:    "AccessKey ID",
-		SecretLabel: "AccessKey Secret",
+		Type:                "aliyun_esa",
+		Name:                "阿里云 ESA (边缘安全加速)",
+		Description:         "阿里云边缘安全加速 ESA 站点与 DNS 记录解析 API",
+		AuthFields:          []string{"auth_key", "auth_secret"},
+		KeyLabel:            "AccessKey ID",
+		SecretLabel:         "AccessKey Secret",
 		ZoneLabel:           "Site ID (可选，留空则根据域名自动查询站点)",
 		DocURL:              "https://help.aliyun.com/document_detail/2843468.html",
 		RequiredPermissions: "RAM 访问控制策略需包含 AliyunESAReadOnlyAccess (只读访问边缘安全加速 ESA 权限，包含 ListSites、ListRecords 等)",
@@ -126,7 +126,7 @@ func (p *AliyunESAProvider) FetchRecords(ctx context.Context, cfg ProviderConfig
 		return nil, fmt.Errorf("阿里云 ESA AccessKey ID 和 AccessKey Secret 不能为空")
 	}
 
-	client := &http.Client{Timeout: DefaultTimeout}
+	client := NewHTTPClient()
 	siteID, err := p.getSiteID(ctx, client, key, secret, domain, cfg.ZoneID)
 	if err != nil {
 		return nil, err

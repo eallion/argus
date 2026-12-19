@@ -17,6 +17,8 @@
 - **分区解析与多主机模式 (Multi-Host SNI)**：针对境内外不同 CDN、多机房独立申请维护证书的场景，支持为单个域名配置多个探测主机/IP 列表（含备注别名），也可开启自动探测全部 A/AAAA 记录；直连各节点独立完成 SNI 握手与证书巡检，告警精准定位到具体异常节点。
 - **域名到期巡检 (RDAP)**：采用标准 RDAP 协议（RFC 7483 / 9083）解析注册到期时间，输入根域名时自动开启，子域（含 `www.` 域名）智能跳过；结果按可注册域名缓存 12 小时并复用 HTTP 连接。
 - **阶梯式告警策略**：四级预警阶梯（30 天临期关注、15 天预警注意、7 天橙色警告、3 天红色极危告警）；支持按证书指纹聚合批量告警、失败通知持久化重试、全局维护窗口静默与通知消息头部的面板回跳链接。
+- **自动续期平台识别**：API 优先识别 Cloudflare Universal/Advanced、阿里云 ESA 免费证书、多吉云“证书无忧”等托管证书；通过 CNAME/响应头启发式识别 EdgeOne、CloudFront、Vercel、Netlify、GitHub Pages 等平台（仅标记“疑似”，不误压告警），并支持人工覆盖。识别为自动续期后只在续期窗口过期仍未换证时告警。
+- **安全的 DNS 自动同步**：按声明式对账模型实现，仅删除同步规则创建/接管的域名；DNS 记录缺失先进入待删除状态（不发通知、不巡检），连续第二次同步仍缺失或超过宽限期才真正删除；具备空结果/异常骤降保护、批量删除阈值、单次同步互斥、重试退避与完整同步审计记录。
 - **可观测性**：内置 `/healthz`、`/readyz`、`/metrics`（Prometheus 文本格式）与 `/api/v1/status`（支持 API Token Bearer 鉴权）；记录检查历史并支持历史与通知数据自动保留清理。
 - **批量导入与数据备份**：
   - **文本列表批量导入**：支持一行一个域名快速批量录入，自动剥离 URL 协议头、自动提取自定义端口、自动跳过重复已有项。
@@ -61,6 +63,13 @@
 - `TZ`：展示与定时通知使用的时区
 - `ARGUS_PANEL_URL` / `PANEL_URL`：通知消息头部的 Argus 面板地址兜底（优先级低于界面设置中的“面板公网地址”）
 
+### API 扩展
+
+- `GET /api/renewal/policies`：自动续期平台与默认续期窗口
+- `POST /api/domains/{id}/renewal`：手动覆盖/重置单目标自动续期识别
+- `GET /api/dns/sync-runs`、`GET /api/dns/sync-runs/{id}/changes`：DNS 同步运行与变更审计
+- `GET/POST /api/platform-credentials`、`DELETE /api/platform-credentials/{id}`：自动续期平台凭据（DogeCloud、Cloudflare、阿里云 ESA）
+
 ---
 
 ## 目录结构
@@ -85,6 +94,7 @@
 │   └── server.go               # HTTP API 服务端、鉴权中间件与备份恢复路由
 ├── frontend/                   # React + TypeScript + Vite 前端源码 (Cloudflare Kumo + Base UI)
 ├── monitor/                    # 巡检服务、告警引擎、并发调度、历史与重试
+├── renewal/                    # 自动续期平台识别、续期窗口与告警策略
 ├── web/                        # 前端构建产物 (由 Vite 输出并嵌入 Go 二进制)
 │   ├── index.html              # 控制台入口页面
 │   ├── assets/                 # 带哈希的 JS/CSS 静态资源

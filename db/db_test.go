@@ -107,3 +107,53 @@ func TestPendingAlertsOutboxHistoryAndPrune(t *testing.T) {
 		t.Fatalf("PruneOldData: %v", err)
 	}
 }
+
+func TestSyncOwnershipRenewalAndSyncRunAudit(t *testing.T) {
+	d, err := InitDB(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	defer d.Close()
+	items, err := d.BatchAddDomains([]DomainImportItem{{Host: "sync.example.com", Port: "443", Source: "dns_sync", SyncConfigID: 7}})
+	if err != nil || items.Added != 1 {
+		t.Fatalf("BatchAddDomains: %v %+v", err, items)
+	}
+	dom, _ := d.GetDomainByID(items.NewIDs[0])
+	if dom.Source != "dns_sync" || dom.SyncConfigID != 7 {
+		t.Fatalf("ownership not stored: %+v", dom)
+	}
+	now := time.Now().UTC()
+	if err := d.MarkDomainSyncPending(dom.ID, now, 1); err != nil {
+		t.Fatalf("MarkDomainSyncPending: %v", err)
+	}
+	dom, _ = d.GetDomainByID(dom.ID)
+	if !dom.SyncPendingDelete || dom.SyncMissingCount != 1 {
+		t.Fatalf("pending not stored: %+v", dom)
+	}
+	if err := d.ClearDomainSyncPending(dom.ID); err != nil {
+		t.Fatalf("ClearDomainSyncPending: %v", err)
+	}
+	if err := d.UpdateDomainRenewal(dom.ID, "cloudflare", "auto", "api", false, 7, &now, `{"evidence":["test"]}`); err != nil {
+		t.Fatalf("UpdateDomainRenewal: %v", err)
+	}
+	dom, _ = d.GetDomainByID(dom.ID)
+	if dom.RenewalMode != "auto" || dom.RenewalPlatform != "cloudflare" || dom.RenewalFailureAlertDays != 7 {
+		t.Fatalf("renewal not stored: %+v", dom)
+	}
+	runID, err := d.CreateDNSSyncRun(7, "test")
+	if err != nil {
+		t.Fatalf("CreateDNSSyncRun: %v", err)
+	}
+	d.AddDNSSyncChange(runID, 7, dom.ID, dom.Host, "add", "test")
+	if err := d.FinishDNSSyncRun(runID, "success", "ok", "", 1, 1, 0, 1, 0, 0, 0); err != nil {
+		t.Fatalf("FinishDNSSyncRun: %v", err)
+	}
+	runs, err := d.ListDNSSyncRuns(7, 10)
+	if err != nil || len(runs) != 1 || runs[0].Status != "success" {
+		t.Fatalf("runs=%v err=%v", runs, err)
+	}
+	changes, err := d.ListDNSSyncChanges(runID)
+	if err != nil || len(changes) != 1 || changes[0].Action != "add" {
+		t.Fatalf("changes=%v err=%v", changes, err)
+	}
+}

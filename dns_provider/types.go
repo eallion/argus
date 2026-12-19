@@ -8,31 +8,31 @@ import (
 
 // Record represents a single DNS record extracted from DNS API
 type Record struct {
-	Name     string `json:"name"`      // Full domain name e.g. "www.example.com"
-	Type     string `json:"type"`      // A, AAAA, CNAME
-	Value    string `json:"value"`     // IP or target host
-	TTL      int    `json:"ttl"`
-	ZoneID   string `json:"zone_id,omitempty"`
+	Name   string `json:"name"`  // Full domain name e.g. "www.example.com"
+	Type   string `json:"type"`  // A, AAAA, CNAME
+	Value  string `json:"value"` // IP or target host
+	TTL    int    `json:"ttl"`
+	ZoneID string `json:"zone_id,omitempty"`
 }
 
 // ProviderConfig holds credentials and options for calling DNS API
 type ProviderConfig struct {
 	ProviderType string            `json:"provider_type"`
-	AuthKey      string            `json:"auth_key"`    // API Token, AccessKeyId, etc.
-	AuthSecret   string            `json:"auth_secret"` // SecretKey, Global API Key, etc.
-	ZoneID       string            `json:"zone_id"`     // Specific Zone ID / Site ID (optional)
+	AuthKey      string            `json:"auth_key"`        // API Token, AccessKeyId, etc.
+	AuthSecret   string            `json:"auth_secret"`     // SecretKey, Global API Key, etc.
+	ZoneID       string            `json:"zone_id"`         // Specific Zone ID / Site ID (optional)
 	Extra        map[string]string `json:"extra,omitempty"` // Region, ClientIP, etc.
 }
 
 // ProviderMeta describes a supported DNS provider
 type ProviderMeta struct {
-	Type        string   `json:"type"`
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	AuthFields  []string `json:"auth_fields"` // e.g. ["auth_key"] or ["auth_key", "auth_secret"]
-	KeyLabel    string   `json:"key_label"`
-	SecretLabel string   `json:"secret_label"`
-	ZoneLabel   string   `json:"zone_label"`
+	Type                string   `json:"type"`
+	Name                string   `json:"name"`
+	Description         string   `json:"description"`
+	AuthFields          []string `json:"auth_fields"` // e.g. ["auth_key"] or ["auth_key", "auth_secret"]
+	KeyLabel            string   `json:"key_label"`
+	SecretLabel         string   `json:"secret_label"`
+	ZoneLabel           string   `json:"zone_label"`
 	DocURL              string   `json:"doc_url"`
 	RequiredPermissions string   `json:"required_permissions"` // 对应平台官方所需的最小 API 权限
 }

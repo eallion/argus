@@ -33,41 +33,53 @@ type PasskeyRecord struct {
 }
 
 type Domain struct {
-	ID                  int64      `json:"id"`
-	Host                string     `json:"host"`
-	Port                string     `json:"port"`
-	CheckSSL            bool       `json:"check_ssl"`
-	CheckDomain         bool       `json:"check_domain"`
-	MultiHost           bool       `json:"multi_host"`
-	HostsList           string     `json:"hosts_list"`
-	SSLDetails          string     `json:"ssl_details"`
-	SSLCertFingerprint  string     `json:"ssl_cert_fingerprint"`
-	SSLCertInfo         string     `json:"ssl_cert_info"`
-	SSLCertChanged      bool       `json:"ssl_cert_changed"`
-	SSLCertChangedAt    *time.Time `json:"ssl_cert_changed_at"`
-	SSLPrevFingerprint  string     `json:"ssl_prev_fingerprint"`
-	SSLPrevIssuer       string     `json:"ssl_prev_issuer"`
-	SSLPrevSerial       string     `json:"ssl_prev_serial"`
-	LastAlertCertFP     string     `json:"-"`
-	SSLDaysLeft         int        `json:"ssl_days_left"`
-	SSLExpiresAt        *time.Time `json:"ssl_expires_at"`
-	SSLIssuer           string     `json:"ssl_issuer"`
-	SSLStatus           string     `json:"ssl_status"` // "healthy", "warning", "critical", "expired", "error", "pending"
-	SSLError            string     `json:"ssl_error"`
-	DomainDaysLeft      int        `json:"domain_days_left"`
-	DomainExpiresAt     *time.Time `json:"domain_expires_at"`
-	DomainStatus        string     `json:"domain_status"` // "healthy", "warning", "critical", "expired", "error", "skipped", "pending"
-	DomainError         string     `json:"domain_error"`
-	LastAlertSSLTier    int        `json:"last_alert_ssl_tier"`
-	LastAlertDomainTier int        `json:"last_alert_domain_tier"`
-	LastAlertSSLAt      *time.Time `json:"last_alert_ssl_at"`
-	LastAlertDomainAt   *time.Time `json:"last_alert_domain_at"`
-	LastCheckedAt       *time.Time `json:"last_checked_at"`
-	IsPinned            bool       `json:"is_pinned"`
-	NotifyDisabled      bool       `json:"notify_disabled"`
-	CronSpec            string     `json:"cron_spec"`
-	CreatedAt           time.Time  `json:"created_at"`
-	UpdatedAt           time.Time  `json:"updated_at"`
+	ID                      int64      `json:"id"`
+	Host                    string     `json:"host"`
+	Port                    string     `json:"port"`
+	CheckSSL                bool       `json:"check_ssl"`
+	CheckDomain             bool       `json:"check_domain"`
+	MultiHost               bool       `json:"multi_host"`
+	HostsList               string     `json:"hosts_list"`
+	SSLDetails              string     `json:"ssl_details"`
+	SSLCertFingerprint      string     `json:"ssl_cert_fingerprint"`
+	SSLCertInfo             string     `json:"ssl_cert_info"`
+	SSLCertChanged          bool       `json:"ssl_cert_changed"`
+	SSLCertChangedAt        *time.Time `json:"ssl_cert_changed_at"`
+	SSLPrevFingerprint      string     `json:"ssl_prev_fingerprint"`
+	SSLPrevIssuer           string     `json:"ssl_prev_issuer"`
+	SSLPrevSerial           string     `json:"ssl_prev_serial"`
+	LastAlertCertFP         string     `json:"-"`
+	SSLDaysLeft             int        `json:"ssl_days_left"`
+	SSLExpiresAt            *time.Time `json:"ssl_expires_at"`
+	SSLIssuer               string     `json:"ssl_issuer"`
+	SSLStatus               string     `json:"ssl_status"` // "healthy", "warning", "critical", "expired", "error", "pending"
+	SSLError                string     `json:"ssl_error"`
+	DomainDaysLeft          int        `json:"domain_days_left"`
+	DomainExpiresAt         *time.Time `json:"domain_expires_at"`
+	DomainStatus            string     `json:"domain_status"` // "healthy", "warning", "critical", "expired", "error", "skipped", "pending"
+	DomainError             string     `json:"domain_error"`
+	LastAlertSSLTier        int        `json:"last_alert_ssl_tier"`
+	LastAlertDomainTier     int        `json:"last_alert_domain_tier"`
+	LastAlertSSLAt          *time.Time `json:"last_alert_ssl_at"`
+	LastAlertDomainAt       *time.Time `json:"last_alert_domain_at"`
+	LastCheckedAt           *time.Time `json:"last_checked_at"`
+	IsPinned                bool       `json:"is_pinned"`
+	NotifyDisabled          bool       `json:"notify_disabled"`
+	CronSpec                string     `json:"cron_spec"`
+	Source                  string     `json:"source"`
+	SyncConfigID            int64      `json:"sync_config_id"`
+	SyncPendingDelete       bool       `json:"sync_pending_delete"`
+	SyncMissingSince        *time.Time `json:"sync_missing_since"`
+	SyncMissingCount        int        `json:"sync_missing_count"`
+	RenewalPlatform         string     `json:"renewal_platform"`
+	RenewalMode             string     `json:"renewal_mode"`
+	RenewalSource           string     `json:"renewal_source"`
+	RenewalManual           bool       `json:"renewal_manual"`
+	RenewalFailureAlertDays int        `json:"renewal_failure_alert_days"`
+	RenewalDetectedAt       *time.Time `json:"renewal_detected_at"`
+	RenewalMeta             string     `json:"renewal_meta"`
+	CreatedAt               time.Time  `json:"created_at"`
+	UpdatedAt               time.Time  `json:"updated_at"`
 }
 
 // DNSProviderAccount stores DNS API credentials
@@ -84,22 +96,24 @@ type DNSProviderAccount struct {
 
 // DNSSyncConfig stores dynamic sync configuration & blacklist for a root domain
 type DNSSyncConfig struct {
-	ID             int64      `json:"id"`
-	ProviderID     int64      `json:"provider_id"`
-	ProviderType   string     `json:"provider_type,omitempty"`
-	ProviderName   string     `json:"provider_name,omitempty"`
-	Domain         string     `json:"domain"`       // e.g. "example.com"
-	ZoneID         string     `json:"zone_id"`      // Optional Zone ID
-	Blacklist      []string   `json:"blacklist"`    // Subdomain blacklist rules
-	AutoSync       bool       `json:"auto_sync"`    // Whether to auto sync in background
-	CheckDomain    bool       `json:"check_domain"` // Whether imported domains check RDAP
-	DefaultPort    string     `json:"default_port"` // Default 443
-	IsDisabled     bool       `json:"is_disabled"`  // Whether API mode is disabled
-	CronSpec       string     `json:"cron_spec"`    // Scheduled check cron or duration
-	LastSyncAt     *time.Time `json:"last_sync_at"`
-	LastSyncStatus string     `json:"last_sync_status"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	ID               int64      `json:"id"`
+	ProviderID       int64      `json:"provider_id"`
+	ProviderType     string     `json:"provider_type,omitempty"`
+	ProviderName     string     `json:"provider_name,omitempty"`
+	Domain           string     `json:"domain"`       // e.g. "example.com"
+	ZoneID           string     `json:"zone_id"`      // Optional Zone ID
+	Blacklist        []string   `json:"blacklist"`    // Subdomain blacklist rules
+	AutoSync         bool       `json:"auto_sync"`    // Whether to auto sync in background
+	CheckDomain      bool       `json:"check_domain"` // Whether imported domains check RDAP
+	DefaultPort      string     `json:"default_port"` // Default 443
+	IsDisabled       bool       `json:"is_disabled"`  // Whether API mode is disabled
+	CronSpec         string     `json:"cron_spec"`    // Scheduled check cron or duration
+	DeleteGraceHours int        `json:"delete_grace_hours"`
+	MaxDeletePercent int        `json:"max_delete_percent"`
+	LastSyncAt       *time.Time `json:"last_sync_at"`
+	LastSyncStatus   string     `json:"last_sync_status"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
 }
 
 type Settings struct {
@@ -210,6 +224,18 @@ func (d *DB) migrate() error {
 		is_pinned INTEGER NOT NULL DEFAULT 0,
 		notify_disabled INTEGER NOT NULL DEFAULT 0,
 		cron_spec TEXT NOT NULL DEFAULT '',
+		source TEXT NOT NULL DEFAULT '',
+		sync_config_id INTEGER NOT NULL DEFAULT 0,
+		sync_pending_delete INTEGER NOT NULL DEFAULT 0,
+		sync_missing_since DATETIME,
+		sync_missing_count INTEGER NOT NULL DEFAULT 0,
+		renewal_platform TEXT NOT NULL DEFAULT '',
+		renewal_mode TEXT NOT NULL DEFAULT '',
+		renewal_source TEXT NOT NULL DEFAULT '',
+		renewal_manual INTEGER NOT NULL DEFAULT 0,
+		renewal_failure_alert_days INTEGER NOT NULL DEFAULT 0,
+		renewal_detected_at DATETIME,
+		renewal_meta TEXT NOT NULL DEFAULT '',
 		created_at DATETIME NOT NULL,
 		updated_at DATETIME NOT NULL
 	);
@@ -241,6 +267,8 @@ func (d *DB) migrate() error {
 		default_port TEXT NOT NULL DEFAULT '443',
 		is_disabled INTEGER NOT NULL DEFAULT 0,
 		cron_spec TEXT NOT NULL DEFAULT '',
+		delete_grace_hours INTEGER NOT NULL DEFAULT 24,
+		max_delete_percent INTEGER NOT NULL DEFAULT 50,
 		last_sync_at DATETIME,
 		last_sync_status TEXT NOT NULL DEFAULT '',
 		created_at DATETIME NOT NULL,
@@ -298,6 +326,46 @@ func (d *DB) migrate() error {
 		detail TEXT NOT NULL DEFAULT '',
 		created_at DATETIME NOT NULL
 	);
+
+	CREATE TABLE IF NOT EXISTS dns_sync_runs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		config_id INTEGER NOT NULL DEFAULT 0,
+		trigger_source TEXT NOT NULL DEFAULT '',
+		started_at DATETIME NOT NULL,
+		finished_at DATETIME,
+		status TEXT NOT NULL DEFAULT 'running',
+		fetched INTEGER NOT NULL DEFAULT 0,
+		allowed INTEGER NOT NULL DEFAULT 0,
+		blocked INTEGER NOT NULL DEFAULT 0,
+		added INTEGER NOT NULL DEFAULT 0,
+		pending_delete INTEGER NOT NULL DEFAULT 0,
+		restored INTEGER NOT NULL DEFAULT 0,
+		deleted INTEGER NOT NULL DEFAULT 0,
+		message TEXT NOT NULL DEFAULT '',
+		error TEXT NOT NULL DEFAULT ''
+	);
+
+	CREATE TABLE IF NOT EXISTS platform_credentials (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT NOT NULL,
+		platform TEXT NOT NULL,
+		auth_key TEXT NOT NULL DEFAULT '',
+		auth_secret TEXT NOT NULL DEFAULT '',
+		extra TEXT NOT NULL DEFAULT '',
+		created_at DATETIME NOT NULL,
+		updated_at DATETIME NOT NULL
+	);
+
+	CREATE TABLE IF NOT EXISTS dns_sync_changes (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		run_id INTEGER NOT NULL DEFAULT 0,
+		config_id INTEGER NOT NULL DEFAULT 0,
+		domain_id INTEGER NOT NULL DEFAULT 0,
+		host TEXT NOT NULL DEFAULT '',
+		action TEXT NOT NULL DEFAULT '',
+		reason TEXT NOT NULL DEFAULT '',
+		created_at DATETIME NOT NULL
+	);
 	`
 	if _, err := d.db.Exec(schema); err != nil {
 		return err
@@ -318,6 +386,20 @@ func (d *DB) migrate() error {
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN ssl_prev_issuer TEXT NOT NULL DEFAULT ''")
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN ssl_prev_serial TEXT NOT NULL DEFAULT ''")
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN last_alert_cert_fp TEXT NOT NULL DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN source TEXT NOT NULL DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN sync_config_id INTEGER NOT NULL DEFAULT 0")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN sync_pending_delete INTEGER NOT NULL DEFAULT 0")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN sync_missing_since DATETIME")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN sync_missing_count INTEGER NOT NULL DEFAULT 0")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN renewal_platform TEXT NOT NULL DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN renewal_mode TEXT NOT NULL DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN renewal_source TEXT NOT NULL DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN renewal_manual INTEGER NOT NULL DEFAULT 0")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN renewal_failure_alert_days INTEGER NOT NULL DEFAULT 0")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN renewal_detected_at DATETIME")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN renewal_meta TEXT NOT NULL DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE dns_sync_configs ADD COLUMN delete_grace_hours INTEGER NOT NULL DEFAULT 24")
+	_, _ = d.db.Exec("ALTER TABLE dns_sync_configs ADD COLUMN max_delete_percent INTEGER NOT NULL DEFAULT 50")
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0")
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN notify_disabled INTEGER NOT NULL DEFAULT 0")
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN last_alert_ssl_tier INTEGER NOT NULL DEFAULT 0")
@@ -334,6 +416,10 @@ func (d *DB) migrate() error {
 	_, _ = d.db.Exec("CREATE INDEX IF NOT EXISTS idx_check_history_created ON check_history(created_at)")
 	_, _ = d.db.Exec("CREATE INDEX IF NOT EXISTS idx_outbox_next_retry ON notification_outbox(next_retry_at)")
 	_, _ = d.db.Exec("CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC)")
+	_, _ = d.db.Exec("CREATE INDEX IF NOT EXISTS idx_domains_sync_config ON domains(sync_config_id)")
+	_, _ = d.db.Exec("CREATE INDEX IF NOT EXISTS idx_domains_source ON domains(source)")
+	_, _ = d.db.Exec("CREATE INDEX IF NOT EXISTS idx_dns_sync_changes_run ON dns_sync_changes(run_id)")
+	_, _ = d.db.Exec("CREATE INDEX IF NOT EXISTS idx_dns_sync_runs_config ON dns_sync_runs(config_id, started_at DESC)")
 
 	return nil
 }
@@ -550,7 +636,9 @@ func (d *DB) GetAllDomains() ([]Domain, error) {
 		       ssl_days_left, ssl_expires_at, ssl_issuer, ssl_status, ssl_error,
 		       domain_days_left, domain_expires_at, domain_status, domain_error,
 		       last_alert_ssl_tier, last_alert_domain_tier, last_alert_ssl_at, last_alert_domain_at,
-		       last_checked_at, is_pinned, notify_disabled, cron_spec, created_at, updated_at
+		       last_checked_at, is_pinned, notify_disabled, cron_spec, created_at, updated_at,
+		       source, sync_config_id, sync_pending_delete, sync_missing_since, sync_missing_count,
+		       renewal_platform, renewal_mode, renewal_source, renewal_manual, renewal_failure_alert_days, renewal_detected_at, renewal_meta
 		FROM domains
 		ORDER BY id ASC
 	`)
@@ -563,6 +651,7 @@ func (d *DB) GetAllDomains() ([]Domain, error) {
 	for rows.Next() {
 		var dom Domain
 		var checkSSLInt, checkDomInt, multiHostInt, isPinnedInt, notifyDisabledInt, certChangedInt int
+		var syncPendingInt, renewalManualInt int
 		if err := rows.Scan(
 			&dom.ID, &dom.Host, &dom.Port, &checkSSLInt, &checkDomInt, &multiHostInt, &dom.HostsList, &dom.SSLDetails,
 			&dom.SSLCertFingerprint, &dom.SSLCertInfo,
@@ -571,6 +660,8 @@ func (d *DB) GetAllDomains() ([]Domain, error) {
 			&dom.DomainDaysLeft, &dom.DomainExpiresAt, &dom.DomainStatus, &dom.DomainError,
 			&dom.LastAlertSSLTier, &dom.LastAlertDomainTier, &dom.LastAlertSSLAt, &dom.LastAlertDomainAt,
 			&dom.LastCheckedAt, &isPinnedInt, &notifyDisabledInt, &dom.CronSpec, &dom.CreatedAt, &dom.UpdatedAt,
+			&dom.Source, &dom.SyncConfigID, &syncPendingInt, &dom.SyncMissingSince, &dom.SyncMissingCount,
+			&dom.RenewalPlatform, &dom.RenewalMode, &dom.RenewalSource, &renewalManualInt, &dom.RenewalFailureAlertDays, &dom.RenewalDetectedAt, &dom.RenewalMeta,
 		); err != nil {
 			return nil, err
 		}
@@ -580,6 +671,8 @@ func (d *DB) GetAllDomains() ([]Domain, error) {
 		dom.IsPinned = (isPinnedInt == 1)
 		dom.NotifyDisabled = (notifyDisabledInt == 1)
 		dom.SSLCertChanged = (certChangedInt == 1)
+		dom.SyncPendingDelete = (syncPendingInt == 1)
+		dom.RenewalManual = (renewalManualInt == 1)
 		domains = append(domains, dom)
 	}
 	return domains, rows.Err()
@@ -588,6 +681,7 @@ func (d *DB) GetAllDomains() ([]Domain, error) {
 func (d *DB) GetDomainByID(id int64) (*Domain, error) {
 	var dom Domain
 	var checkSSLInt, checkDomInt, multiHostInt, isPinnedInt, notifyDisabledInt, certChangedInt int
+	var syncPendingInt, renewalManualInt int
 	err := d.db.QueryRow(`
 		SELECT id, host, port, check_ssl, check_domain, multi_host, hosts_list, ssl_details,
 		       ssl_cert_fingerprint, ssl_cert_info,
@@ -595,7 +689,9 @@ func (d *DB) GetDomainByID(id int64) (*Domain, error) {
 		       ssl_days_left, ssl_expires_at, ssl_issuer, ssl_status, ssl_error,
 		       domain_days_left, domain_expires_at, domain_status, domain_error,
 		       last_alert_ssl_tier, last_alert_domain_tier, last_alert_ssl_at, last_alert_domain_at,
-		       last_checked_at, is_pinned, notify_disabled, cron_spec, created_at, updated_at
+		       last_checked_at, is_pinned, notify_disabled, cron_spec, created_at, updated_at,
+		       source, sync_config_id, sync_pending_delete, sync_missing_since, sync_missing_count,
+		       renewal_platform, renewal_mode, renewal_source, renewal_manual, renewal_failure_alert_days, renewal_detected_at, renewal_meta
 		FROM domains
 		WHERE id = ?
 	`, id).Scan(
@@ -606,6 +702,8 @@ func (d *DB) GetDomainByID(id int64) (*Domain, error) {
 		&dom.DomainDaysLeft, &dom.DomainExpiresAt, &dom.DomainStatus, &dom.DomainError,
 		&dom.LastAlertSSLTier, &dom.LastAlertDomainTier, &dom.LastAlertSSLAt, &dom.LastAlertDomainAt,
 		&dom.LastCheckedAt, &isPinnedInt, &notifyDisabledInt, &dom.CronSpec, &dom.CreatedAt, &dom.UpdatedAt,
+		&dom.Source, &dom.SyncConfigID, &syncPendingInt, &dom.SyncMissingSince, &dom.SyncMissingCount,
+		&dom.RenewalPlatform, &dom.RenewalMode, &dom.RenewalSource, &renewalManualInt, &dom.RenewalFailureAlertDays, &dom.RenewalDetectedAt, &dom.RenewalMeta,
 	)
 	if err != nil {
 		return nil, err
@@ -616,6 +714,8 @@ func (d *DB) GetDomainByID(id int64) (*Domain, error) {
 	dom.IsPinned = (isPinnedInt == 1)
 	dom.NotifyDisabled = (notifyDisabledInt == 1)
 	dom.SSLCertChanged = (certChangedInt == 1)
+	dom.SyncPendingDelete = (syncPendingInt == 1)
+	dom.RenewalManual = (renewalManualInt == 1)
 	return &dom, nil
 }
 
@@ -646,8 +746,8 @@ func (d *DB) AddDomain(host, port string, checkSSL, checkDomain, multiHost bool,
 	}
 
 	res, err := d.db.Exec(`
-		INSERT INTO domains (host, port, check_ssl, check_domain, multi_host, hosts_list, is_pinned, notify_disabled, cron_spec, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO domains (host, port, check_ssl, check_domain, multi_host, hosts_list, is_pinned, notify_disabled, cron_spec, source, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?)
 	`, host, port, checkSSLInt, checkDomInt, multiHostInt, hostsList, isPinnedInt, notifyDisabledInt, strings.TrimSpace(cronSpec), now, now)
 	if err != nil {
 		return nil, err
@@ -812,7 +912,7 @@ func (d *DB) GetSharedCertHosts(fingerprint string, excludeDomainID int64) ([]st
 	rows, err := d.db.Query(`
 		SELECT id, host, multi_host, ssl_details, ssl_cert_fingerprint
 		FROM domains
-		WHERE id != ? AND check_ssl = 1 AND (ssl_cert_fingerprint = ? OR ssl_details != '')
+		WHERE id != ? AND check_ssl = 1 AND sync_pending_delete = 0 AND (ssl_cert_fingerprint = ? OR ssl_details != '')
 		ORDER BY id ASC
 	`, excludeDomainID, fingerprint)
 	if err != nil {
@@ -962,6 +1062,8 @@ type DomainImportItem struct {
 	IsPinned       bool   `json:"is_pinned,omitempty"`
 	NotifyDisabled bool   `json:"notify_disabled,omitempty"`
 	CronSpec       string `json:"cron_spec,omitempty"`
+	Source         string `json:"-"`
+	SyncConfigID   int64  `json:"-"`
 }
 
 type BatchImportResult struct {
@@ -988,8 +1090,8 @@ func (d *DB) BatchAddDomains(items []DomainImportItem) (*BatchImportResult, erro
 	defer checkStmt.Close()
 
 	insertStmt, err := tx.Prepare(`
-		INSERT INTO domains (host, port, check_ssl, check_domain, multi_host, hosts_list, is_pinned, notify_disabled, cron_spec, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO domains (host, port, check_ssl, check_domain, multi_host, hosts_list, is_pinned, notify_disabled, cron_spec, source, sync_config_id, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`)
 	if err != nil {
 		return nil, err
@@ -1033,7 +1135,11 @@ func (d *DB) BatchAddDomains(items []DomainImportItem) (*BatchImportResult, erro
 			continue
 		}
 
-		execRes, err := insertStmt.Exec(host, port, checkSSLInt, checkDomInt, multiHostInt, item.HostsList, isPinnedInt, notifyDisabledInt, strings.TrimSpace(item.CronSpec), now, now)
+		source := strings.TrimSpace(item.Source)
+		if source == "" {
+			source = "manual"
+		}
+		execRes, err := insertStmt.Exec(host, port, checkSSLInt, checkDomInt, multiHostInt, item.HostsList, isPinnedInt, notifyDisabledInt, strings.TrimSpace(item.CronSpec), source, item.SyncConfigID, now, now)
 		if err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") {
 				res.Skipped++
@@ -1113,7 +1219,7 @@ func (d *DB) DeleteDNSProvider(id int64) error {
 
 func (d *DB) ListDNSSyncConfigs() ([]DNSSyncConfig, error) {
 	query := `
-		SELECT c.id, c.provider_id, p.provider_type, p.name, c.domain, c.zone_id, c.blacklist, c.auto_sync, c.check_domain, c.default_port, c.is_disabled, c.cron_spec, c.last_sync_at, c.last_sync_status, c.created_at, c.updated_at
+		SELECT c.id, c.provider_id, p.provider_type, p.name, c.domain, c.zone_id, c.blacklist, c.auto_sync, c.check_domain, c.default_port, c.is_disabled, c.cron_spec, c.delete_grace_hours, c.max_delete_percent, c.last_sync_at, c.last_sync_status, c.created_at, c.updated_at
 		FROM dns_sync_configs c
 		LEFT JOIN dns_providers p ON c.provider_id = p.id
 		ORDER BY c.domain ASC`
@@ -1132,7 +1238,7 @@ func (d *DB) ListDNSSyncConfigs() ([]DNSSyncConfig, error) {
 		var autoSyncInt, checkDomInt, isDisabledInt int
 		var lastSyncAt sql.NullTime
 
-		if err := rows.Scan(&item.ID, &item.ProviderID, &pType, &pName, &item.Domain, &item.ZoneID, &blacklistJSON, &autoSyncInt, &checkDomInt, &item.DefaultPort, &isDisabledInt, &item.CronSpec, &lastSyncAt, &item.LastSyncStatus, &item.CreatedAt, &item.UpdatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.ProviderID, &pType, &pName, &item.Domain, &item.ZoneID, &blacklistJSON, &autoSyncInt, &checkDomInt, &item.DefaultPort, &isDisabledInt, &item.CronSpec, &item.DeleteGraceHours, &item.MaxDeletePercent, &lastSyncAt, &item.LastSyncStatus, &item.CreatedAt, &item.UpdatedAt); err != nil {
 			return nil, err
 		}
 
@@ -1157,7 +1263,7 @@ func (d *DB) ListDNSSyncConfigs() ([]DNSSyncConfig, error) {
 
 func (d *DB) GetDNSSyncConfigByID(id int64) (*DNSSyncConfig, error) {
 	query := `
-		SELECT c.id, c.provider_id, p.provider_type, p.name, c.domain, c.zone_id, c.blacklist, c.auto_sync, c.check_domain, c.default_port, c.is_disabled, c.cron_spec, c.last_sync_at, c.last_sync_status, c.created_at, c.updated_at
+		SELECT c.id, c.provider_id, p.provider_type, p.name, c.domain, c.zone_id, c.blacklist, c.auto_sync, c.check_domain, c.default_port, c.is_disabled, c.cron_spec, c.delete_grace_hours, c.max_delete_percent, c.last_sync_at, c.last_sync_status, c.created_at, c.updated_at
 		FROM dns_sync_configs c
 		LEFT JOIN dns_providers p ON c.provider_id = p.id
 		WHERE c.id = ?`
@@ -1169,7 +1275,7 @@ func (d *DB) GetDNSSyncConfigByID(id int64) (*DNSSyncConfig, error) {
 	var lastSyncAt sql.NullTime
 
 	err := d.db.QueryRow(query, id).Scan(
-		&item.ID, &item.ProviderID, &pType, &pName, &item.Domain, &item.ZoneID, &blacklistJSON, &autoSyncInt, &checkDomInt, &item.DefaultPort, &isDisabledInt, &item.CronSpec, &lastSyncAt, &item.LastSyncStatus, &item.CreatedAt, &item.UpdatedAt,
+		&item.ID, &item.ProviderID, &pType, &pName, &item.Domain, &item.ZoneID, &blacklistJSON, &autoSyncInt, &checkDomInt, &item.DefaultPort, &isDisabledInt, &item.CronSpec, &item.DeleteGraceHours, &item.MaxDeletePercent, &lastSyncAt, &item.LastSyncStatus, &item.CreatedAt, &item.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -1194,7 +1300,7 @@ func (d *DB) GetDNSSyncConfigByID(id int64) (*DNSSyncConfig, error) {
 
 func (d *DB) GetDNSSyncConfigByDomain(domain string) (*DNSSyncConfig, error) {
 	query := `
-		SELECT c.id, c.provider_id, p.provider_type, p.name, c.domain, c.zone_id, c.blacklist, c.auto_sync, c.check_domain, c.default_port, c.is_disabled, c.cron_spec, c.last_sync_at, c.last_sync_status, c.created_at, c.updated_at
+		SELECT c.id, c.provider_id, p.provider_type, p.name, c.domain, c.zone_id, c.blacklist, c.auto_sync, c.check_domain, c.default_port, c.is_disabled, c.cron_spec, c.delete_grace_hours, c.max_delete_percent, c.last_sync_at, c.last_sync_status, c.created_at, c.updated_at
 		FROM dns_sync_configs c
 		LEFT JOIN dns_providers p ON c.provider_id = p.id
 		WHERE LOWER(c.domain) = LOWER(?) LIMIT 1`
@@ -1206,7 +1312,7 @@ func (d *DB) GetDNSSyncConfigByDomain(domain string) (*DNSSyncConfig, error) {
 	var lastSyncAt sql.NullTime
 
 	err := d.db.QueryRow(query, strings.TrimSpace(domain)).Scan(
-		&item.ID, &item.ProviderID, &pType, &pName, &item.Domain, &item.ZoneID, &blacklistJSON, &autoSyncInt, &checkDomInt, &item.DefaultPort, &isDisabledInt, &item.CronSpec, &lastSyncAt, &item.LastSyncStatus, &item.CreatedAt, &item.UpdatedAt,
+		&item.ID, &item.ProviderID, &pType, &pName, &item.Domain, &item.ZoneID, &blacklistJSON, &autoSyncInt, &checkDomInt, &item.DefaultPort, &isDisabledInt, &item.CronSpec, &item.DeleteGraceHours, &item.MaxDeletePercent, &lastSyncAt, &item.LastSyncStatus, &item.CreatedAt, &item.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -1250,6 +1356,12 @@ func (d *DB) SaveDNSSyncConfig(c *DNSSyncConfig) error {
 	if c.DefaultPort == "" {
 		c.DefaultPort = "443"
 	}
+	if c.DeleteGraceHours <= 0 {
+		c.DeleteGraceHours = 24
+	}
+	if c.MaxDeletePercent <= 0 {
+		c.MaxDeletePercent = 50
+	}
 
 	normDom := strings.TrimRight(strings.ToLower(strings.TrimSpace(c.Domain)), ".")
 
@@ -1264,9 +1376,9 @@ func (d *DB) SaveDNSSyncConfig(c *DNSSyncConfig) error {
 
 	if c.ID == 0 {
 		res, err := d.db.Exec(`
-			INSERT INTO dns_sync_configs (provider_id, domain, zone_id, blacklist, auto_sync, check_domain, default_port, is_disabled, cron_spec, last_sync_status, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			c.ProviderID, normDom, c.ZoneID, string(bBytes), autoSyncInt, checkDomInt, c.DefaultPort, isDisabledInt, strings.TrimSpace(c.CronSpec), c.LastSyncStatus, now, now)
+			INSERT INTO dns_sync_configs (provider_id, domain, zone_id, blacklist, auto_sync, check_domain, default_port, is_disabled, cron_spec, delete_grace_hours, max_delete_percent, last_sync_status, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			c.ProviderID, normDom, c.ZoneID, string(bBytes), autoSyncInt, checkDomInt, c.DefaultPort, isDisabledInt, strings.TrimSpace(c.CronSpec), c.DeleteGraceHours, c.MaxDeletePercent, c.LastSyncStatus, now, now)
 		if err != nil {
 			return err
 		}
@@ -1278,9 +1390,9 @@ func (d *DB) SaveDNSSyncConfig(c *DNSSyncConfig) error {
 
 	_, err := d.db.Exec(`
 		UPDATE dns_sync_configs
-		SET provider_id = ?, domain = ?, zone_id = ?, blacklist = ?, auto_sync = ?, check_domain = ?, default_port = ?, is_disabled = ?, cron_spec = ?, updated_at = ?
+		SET provider_id = ?, domain = ?, zone_id = ?, blacklist = ?, auto_sync = ?, check_domain = ?, default_port = ?, is_disabled = ?, cron_spec = ?, delete_grace_hours = ?, max_delete_percent = ?, updated_at = ?
 		WHERE id = ?`,
-		c.ProviderID, normDom, c.ZoneID, string(bBytes), autoSyncInt, checkDomInt, c.DefaultPort, isDisabledInt, strings.TrimSpace(c.CronSpec), now, c.ID)
+		c.ProviderID, normDom, c.ZoneID, string(bBytes), autoSyncInt, checkDomInt, c.DefaultPort, isDisabledInt, strings.TrimSpace(c.CronSpec), c.DeleteGraceHours, c.MaxDeletePercent, now, c.ID)
 	c.UpdatedAt = now
 	return err
 }
@@ -1643,3 +1755,206 @@ func (d *DB) PruneOldData(historyRetentionDays, notificationRetentionDays int) e
 
 // Ping verifies database connectivity.
 func (d *DB) Ping() error { return d.db.Ping() }
+
+// UpdateDomainSyncOwner assigns sync ownership to a domain.
+func (d *DB) UpdateDomainSyncOwner(id int64, source string, syncConfigID int64) error {
+	_, err := d.db.Exec("UPDATE domains SET source = ?, sync_config_id = ?, updated_at = ? WHERE id = ?", source, syncConfigID, time.Now().UTC(), id)
+	return err
+}
+
+// MarkDomainSyncPending marks a sync-owned domain as missing from DNS.
+func (d *DB) MarkDomainSyncPending(id int64, missingSince time.Time, count int) error {
+	_, err := d.db.Exec(`UPDATE domains SET sync_pending_delete = 1, sync_missing_since = ?, sync_missing_count = ?, updated_at = ? WHERE id = ?`,
+		missingSince.UTC(), count, time.Now().UTC(), id)
+	return err
+}
+
+// ClearDomainSyncPending restores a pending-delete domain.
+func (d *DB) ClearDomainSyncPending(id int64) error {
+	_, err := d.db.Exec(`UPDATE domains SET sync_pending_delete = 0, sync_missing_since = NULL, sync_missing_count = 0, updated_at = ? WHERE id = ?`,
+		time.Now().UTC(), id)
+	return err
+}
+
+// UpdateDomainRenewal stores platform renewal detection results.
+func (d *DB) UpdateDomainRenewal(id int64, platform, mode, source string, manual bool, failureAlertDays int, detectedAt *time.Time, meta string) error {
+	manualInt := 0
+	if manual {
+		manualInt = 1
+	}
+	_, err := d.db.Exec(`
+		UPDATE domains
+		SET renewal_platform = ?, renewal_mode = ?, renewal_source = ?, renewal_manual = ?,
+		    renewal_failure_alert_days = ?, renewal_detected_at = ?, renewal_meta = ?, updated_at = ?
+		WHERE id = ?
+	`, platform, mode, source, manualInt, failureAlertDays, detectedAt, meta, time.Now().UTC(), id)
+	return err
+}
+
+// DNSSyncRun records one sync execution.
+type DNSSyncRun struct {
+	ID            int64      `json:"id"`
+	ConfigID      int64      `json:"config_id"`
+	TriggerSource string     `json:"trigger_source"`
+	StartedAt     time.Time  `json:"started_at"`
+	FinishedAt    *time.Time `json:"finished_at"`
+	Status        string     `json:"status"`
+	Fetched       int        `json:"fetched"`
+	Allowed       int        `json:"allowed"`
+	Blocked       int        `json:"blocked"`
+	Added         int        `json:"added"`
+	PendingDelete int        `json:"pending_delete"`
+	Restored      int        `json:"restored"`
+	Deleted       int        `json:"deleted"`
+	Message       string     `json:"message"`
+	Error         string     `json:"error"`
+}
+
+type DNSSyncChange struct {
+	ID        int64     `json:"id"`
+	RunID     int64     `json:"run_id"`
+	ConfigID  int64     `json:"config_id"`
+	DomainID  int64     `json:"domain_id"`
+	Host      string    `json:"host"`
+	Action    string    `json:"action"`
+	Reason    string    `json:"reason"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (d *DB) CreateDNSSyncRun(configID int64, trigger string) (int64, error) {
+	res, err := d.db.Exec(`INSERT INTO dns_sync_runs (config_id, trigger_source, started_at, status) VALUES (?, ?, ?, 'running')`,
+		configID, trigger, time.Now().UTC())
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func (d *DB) FinishDNSSyncRun(runID int64, status, message, errorMsg string, fetched, allowed, blocked, added, pendingDelete, restored, deleted int) error {
+	if runID <= 0 {
+		return nil
+	}
+	_, err := d.db.Exec(`
+		UPDATE dns_sync_runs
+		SET finished_at = ?, status = ?, message = ?, error = ?, fetched = ?, allowed = ?, blocked = ?, added = ?, pending_delete = ?, restored = ?, deleted = ?
+		WHERE id = ?
+	`, time.Now().UTC(), status, message, errorMsg, fetched, allowed, blocked, added, pendingDelete, restored, deleted, runID)
+	return err
+}
+
+func (d *DB) AddDNSSyncChange(runID, configID, domainID int64, host, action, reason string) {
+	_, _ = d.db.Exec(`INSERT INTO dns_sync_changes (run_id, config_id, domain_id, host, action, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		runID, configID, domainID, host, action, reason, time.Now().UTC())
+}
+
+func (d *DB) ListDNSSyncRuns(configID int64, limit int) ([]DNSSyncRun, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	query := `SELECT id, config_id, trigger_source, started_at, finished_at, status, fetched, allowed, blocked, added, pending_delete, restored, deleted, message, error FROM dns_sync_runs`
+	args := []interface{}{}
+	if configID > 0 {
+		query += ` WHERE config_id = ?`
+		args = append(args, configID)
+	}
+	query += ` ORDER BY id DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := d.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []DNSSyncRun
+	for rows.Next() {
+		var r DNSSyncRun
+		var finishedAt sql.NullTime
+		if err := rows.Scan(&r.ID, &r.ConfigID, &r.TriggerSource, &r.StartedAt, &finishedAt, &r.Status, &r.Fetched, &r.Allowed, &r.Blocked, &r.Added, &r.PendingDelete, &r.Restored, &r.Deleted, &r.Message, &r.Error); err != nil {
+			return nil, err
+		}
+		if finishedAt.Valid {
+			r.FinishedAt = &finishedAt.Time
+		}
+		list = append(list, r)
+	}
+	return list, rows.Err()
+}
+
+func (d *DB) ListDNSSyncChanges(runID int64) ([]DNSSyncChange, error) {
+	rows, err := d.db.Query(`SELECT id, run_id, config_id, domain_id, host, action, reason, created_at FROM dns_sync_changes WHERE run_id = ? ORDER BY id ASC`, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []DNSSyncChange
+	for rows.Next() {
+		var c DNSSyncChange
+		if err := rows.Scan(&c.ID, &c.RunID, &c.ConfigID, &c.DomainID, &c.Host, &c.Action, &c.Reason, &c.CreatedAt); err != nil {
+			return nil, err
+		}
+		list = append(list, c)
+	}
+	return list, rows.Err()
+}
+
+// PlatformCredential stores cloud/CDN platform credentials used only for renewal detection.
+type PlatformCredential struct {
+	ID         int64     `json:"id"`
+	Name       string    `json:"name"`
+	Platform   string    `json:"platform"`
+	AuthKey    string    `json:"auth_key"`
+	AuthSecret string    `json:"auth_secret,omitempty"`
+	Extra      string    `json:"extra,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+func (d *DB) ListPlatformCredentials() ([]PlatformCredential, error) {
+	rows, err := d.db.Query(`SELECT id, name, platform, auth_key, auth_secret, extra, created_at, updated_at FROM platform_credentials ORDER BY id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []PlatformCredential
+	for rows.Next() {
+		var p PlatformCredential
+		if err := rows.Scan(&p.ID, &p.Name, &p.Platform, &p.AuthKey, &p.AuthSecret, &p.Extra, &p.CreatedAt, &p.UpdatedAt); err != nil {
+			return nil, err
+		}
+		list = append(list, p)
+	}
+	return list, rows.Err()
+}
+
+func (d *DB) GetPlatformCredentialByID(id int64) (*PlatformCredential, error) {
+	var p PlatformCredential
+	err := d.db.QueryRow(`SELECT id, name, platform, auth_key, auth_secret, extra, created_at, updated_at FROM platform_credentials WHERE id = ?`, id).
+		Scan(&p.ID, &p.Name, &p.Platform, &p.AuthKey, &p.AuthSecret, &p.Extra, &p.CreatedAt, &p.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+func (d *DB) SavePlatformCredential(p *PlatformCredential) error {
+	now := time.Now().UTC()
+	if p.ID == 0 {
+		res, err := d.db.Exec(`INSERT INTO platform_credentials (name, platform, auth_key, auth_secret, extra, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			p.Name, strings.ToLower(strings.TrimSpace(p.Platform)), p.AuthKey, p.AuthSecret, p.Extra, now, now)
+		if err != nil {
+			return err
+		}
+		p.ID, _ = res.LastInsertId()
+		p.CreatedAt = now
+		p.UpdatedAt = now
+		return nil
+	}
+	_, err := d.db.Exec(`UPDATE platform_credentials SET name = ?, platform = ?, auth_key = ?, auth_secret = ?, extra = ?, updated_at = ? WHERE id = ?`,
+		p.Name, strings.ToLower(strings.TrimSpace(p.Platform)), p.AuthKey, p.AuthSecret, p.Extra, now, p.ID)
+	p.UpdatedAt = now
+	return err
+}
+
+func (d *DB) DeletePlatformCredential(id int64) error {
+	_, err := d.db.Exec(`DELETE FROM platform_credentials WHERE id = ?`, id)
+	return err
+}

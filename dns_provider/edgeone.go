@@ -15,12 +15,12 @@ type EdgeOneProvider struct{}
 
 func init() {
 	RegisterProvider(&EdgeOneProvider{}, ProviderMeta{
-		Type:        "edgeone",
-		Name:        "腾讯云 EdgeOne",
-		Description: "腾讯云边缘安全加速平台 EdgeOne (EO) 站点与解析记录",
-		AuthFields:  []string{"auth_key", "auth_secret"},
-		KeyLabel:    "SecretId",
-		SecretLabel: "SecretKey",
+		Type:                "edgeone",
+		Name:                "腾讯云 EdgeOne",
+		Description:         "腾讯云边缘安全加速平台 EdgeOne (EO) 站点与解析记录",
+		AuthFields:          []string{"auth_key", "auth_secret"},
+		KeyLabel:            "SecretId",
+		SecretLabel:         "SecretKey",
 		ZoneLabel:           "Zone ID (可选，留空则根据域名自动查询站点)",
 		DocURL:              "https://cloud.tencent.com/document/product/1552/80742",
 		RequiredPermissions: "CAM 访问策略需包含系统策略 QcloudTEOReadOnlyAccess (EdgeOne 边缘安全加速平台只读权限)",
@@ -146,7 +146,7 @@ func (p *EdgeOneProvider) FetchRecords(ctx context.Context, cfg ProviderConfig, 
 	action := "DescribeDnsRecords"
 	version := "2022-09-01"
 
-	client := &http.Client{Timeout: DefaultTimeout}
+	client := NewHTTPClient()
 	zoneId, err := p.getZoneID(ctx, client, secretId, secretKey, domain, cfg.ZoneID)
 	if err != nil {
 		return nil, err

@@ -16,12 +16,12 @@ type AWSRoute53Provider struct{}
 
 func init() {
 	RegisterProvider(&AWSRoute53Provider{}, ProviderMeta{
-		Type:        "aws_route53",
-		Name:        "AWS Route 53",
-		Description: "Amazon Web Services Route 53 权威解析 API",
-		AuthFields:  []string{"auth_key", "auth_secret"},
-		KeyLabel:    "AWS Access Key ID",
-		SecretLabel: "AWS Secret Access Key",
+		Type:                "aws_route53",
+		Name:                "AWS Route 53",
+		Description:         "Amazon Web Services Route 53 权威解析 API",
+		AuthFields:          []string{"auth_key", "auth_secret"},
+		KeyLabel:            "AWS Access Key ID",
+		SecretLabel:         "AWS Secret Access Key",
 		ZoneLabel:           "Hosted Zone ID (如 Z123456789，可选/自动查找)",
 		DocURL:              "https://docs.aws.amazon.com/Route53/latest/APIReference/API_ListResourceRecordSets.html",
 		RequiredPermissions: "IAM Policy 需包含 route53:ListHostedZones, route53:ListHostedZonesByName 与 route53:ListResourceRecordSets 只读权限",
@@ -161,7 +161,7 @@ func (p *AWSRoute53Provider) FetchRecords(ctx context.Context, cfg ProviderConfi
 		return nil, fmt.Errorf("AWS Access Key ID 和 Secret Access Key 不能为空")
 	}
 
-	client := &http.Client{Timeout: DefaultTimeout}
+	client := NewHTTPClient()
 	zoneID, err := p.getHostedZoneID(ctx, client, accessKey, secretKey, domain, cfg.ZoneID)
 	if err != nil {
 		return nil, err

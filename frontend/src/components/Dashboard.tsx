@@ -1296,6 +1296,23 @@ export function Dashboard(props: DashboardProps) {
                                 免打扰
                               </Badge>
                             )}
+                            {dom.sync_pending_delete && (
+                              <span title="DNS 记录已缺失，等待下次同步确认或宽限期后删除；期间不发通知">
+                                <Badge variant="error">待删除</Badge>
+                              </span>
+                            )}
+                            {dom.renewal_mode === "auto" && (
+                              <span title={`由 ${dom.renewal_platform || "平台"} 自动续期；仅在续期失败窗口告警`}>
+                                <Badge variant="success">
+                                  自动续期 · {dom.renewal_platform || "平台"}
+                                </Badge>
+                              </span>
+                            )}
+                            {dom.renewal_mode === "suspected" && (
+                              <span title="通过 DNS/响应头推测的平台托管，尚未确认，不压降告警">
+                                <Badge variant="warning">疑似平台托管</Badge>
+                              </span>
+                            )}
                           </div>
                         </Table.Cell>
                         <Table.Cell>

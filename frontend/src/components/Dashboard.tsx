@@ -21,7 +21,6 @@ import {
   GearSix,
   GithubLogo,
   Globe,
-  Key,
   LinkSimple,
   MagnifyingGlass,
   Monitor,
@@ -31,7 +30,6 @@ import {
   ShieldCheck,
   Star,
   Sun,
-  Trash,
   WarningCircle,
 } from "@phosphor-icons/react";
 import { domainsApi } from "../api";
@@ -288,8 +286,6 @@ interface DashboardProps {
   onLogout: () => void;
   onOpenCert: (target: CertDialogTarget) => void;
   onEditDomain: (domain: Domain) => void;
-  onDeleteDomain: (domain: Domain) => void;
-  onOpenDomainApi: (apex: string) => void;
 }
 
 export function Dashboard(props: DashboardProps) {
@@ -311,8 +307,6 @@ export function Dashboard(props: DashboardProps) {
     onLogout,
     onOpenCert,
     onEditDomain,
-    onDeleteDomain,
-    onOpenDomainApi,
   } = props;
 
   const [viewMode, setViewMode] = useState<ViewMode>("groups");
@@ -1058,10 +1052,6 @@ export function Dashboard(props: DashboardProps) {
                     const syncConf = dnsSyncConfigs.find(
                       (c) => (c.domain || "").toLowerCase() === g.apex,
                     );
-                    const apiLabel =
-                      syncConf && !syncConf.is_disabled
-                        ? `${syncConf.provider_name || syncConf.provider_type || "API"} API`
-                        : "配置 API";
                     const lastChecked = g.latestCheckedAt
                       ? formatTimeAgo(g.latestCheckedAt)
                       : "尚未检测";
@@ -1086,7 +1076,7 @@ export function Dashboard(props: DashboardProps) {
                         }}
                       >
                         <Table.Cell>
-                          <div className="flex flex-wrap items-center gap-1.5">
+                          <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
                             <Button
                               variant="ghost"
                               shape="square"
@@ -1119,13 +1109,28 @@ export function Dashboard(props: DashboardProps) {
                               <Globe size={14} />
                               <span>{g.apex}</span>
                             </button>
-                            {g.targets.find((t) => t.host.toLowerCase() === g.apex)?.platform_name && (() => {
-                              const t = g.targets.find((x) => x.host.toLowerCase() === g.apex)!;
+                            {(() => {
+                              const apexTarget = g.targets.find(
+                                (t) => t.host.toLowerCase() === g.apex,
+                              );
+                              const nsTarget =
+                                (apexTarget?.ns_provider ? apexTarget : undefined) ||
+                                g.targets.find((t) => t.ns_provider);
+                              const nsName =
+                                nsTarget?.ns_provider ||
+                                apexTarget?.platform_name ||
+                                "";
+                              if (!nsName) return null;
+                              const detail =
+                                nsTarget?.ns_detail ||
+                                apexTarget?.platform_detail ||
+                                "";
+                              const sourceLabel = nsTarget?.ns_provider
+                                ? "NS 厂商"
+                                : platformSourceLabel(apexTarget?.platform_source);
                               return (
-                                <span title={`${platformSourceLabel(t.platform_source)}${t.platform_detail ? ` · ${t.platform_detail}` : ""}`}>
-                                  <Badge variant={t.platform_source === "manual" ? "info" : t.platform_source === "private" ? "warning" : "neutral"}>
-                                    {t.platform_name}
-                                  </Badge>
+                                <span title={`${sourceLabel}${detail ? ` · ${detail}` : ""}`}>
+                                  <Badge variant="neutral">{nsName}</Badge>
                                 </span>
                               );
                             })()}
@@ -1144,7 +1149,7 @@ export function Dashboard(props: DashboardProps) {
                           </span>
                         </Table.Cell>
                         <Table.Cell>
-                          <div className="flex flex-wrap items-center gap-1.5">
+                          <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
                             <button
                               type="button"
                               onClick={() => navigateToSubdomains(g.apex)}
@@ -1198,19 +1203,6 @@ export function Dashboard(props: DashboardProps) {
                         </Table.Cell>
                         <Table.Cell className="text-right">
                           <div className="flex flex-wrap items-center justify-end gap-2">
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              icon={<Key size={14} />}
-                              onClick={() => onOpenDomainApi(g.apex)}
-                              title={
-                                syncConf && !syncConf.is_disabled
-                                  ? `编辑该域名的 API 同步规则与凭据 (服务商: ${syncConf.provider_name || syncConf.provider_type || "API"})`
-                                  : "为该主域名配置 DNS API 动态同步模式"
-                              }
-                            >
-                              {apiLabel}
-                            </Button>
                             <Button
                               variant="primary"
                               size="sm"
@@ -1280,7 +1272,7 @@ export function Dashboard(props: DashboardProps) {
                       : undefined;
                     return (
                       <Table.Row key={dom.id} data-domain-id={dom.id}>
-                        <Table.Cell>
+                        <Table.Cell className="max-w-[24rem]">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <Button
                               variant="ghost"
@@ -1310,7 +1302,7 @@ export function Dashboard(props: DashboardProps) {
                               target="_blank"
                               rel="noopener noreferrer"
                               title={dom.host}
-                              className="font-mono text-base font-medium text-kumo-link hover:underline"
+                              className="block max-w-[20rem] truncate font-mono text-base font-medium text-kumo-link hover:underline"
                             >
                               {dom.host}
                             </a>
@@ -1368,9 +1360,9 @@ export function Dashboard(props: DashboardProps) {
                             )}
                           </div>
                         </Table.Cell>
-                        <Table.Cell>
+                        <Table.Cell className="whitespace-nowrap">
                           <div className="flex flex-col gap-1.5">
-                            <div className="flex flex-wrap items-center gap-1.5">
+                            <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
                               <span title={sslErrorTip}>
                                 <Badge
                                   variant={badgeVariant(sslInfo.tone)}
@@ -1394,7 +1386,7 @@ export function Dashboard(props: DashboardProps) {
                             </div>
                             {dom.check_ssl !== false &&
                               (dom.ssl_issuer || fp) && (
-                                <div className="flex flex-wrap items-center gap-1.5">
+                                <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -1404,7 +1396,7 @@ export function Dashboard(props: DashboardProps) {
                                       })
                                     }
                                     title={issuerTip}
-                                    className="max-w-56 truncate text-left text-xs text-kumo-link underline decoration-dotted underline-offset-2 hover:decoration-solid"
+                                    className="max-w-56 truncate whitespace-nowrap text-left text-xs text-kumo-link underline decoration-dotted underline-offset-2 hover:decoration-solid"
                                   >
                                     {issuerText}
                                   </button>
@@ -1571,15 +1563,6 @@ export function Dashboard(props: DashboardProps) {
                               title="编辑目标"
                             >
                               编辑
-                            </Button>
-                            <Button
-                              variant="destructive"
-                              size="sm"
-                              icon={<Trash size={14} />}
-                              onClick={() => onDeleteDomain(dom)}
-                              title="删除目标"
-                            >
-                              删除
                             </Button>
                           </div>
                         </Table.Cell>

@@ -98,3 +98,22 @@ func TestPendingDeleteDomainDoesNotAlert(t *testing.T) {
 		t.Fatalf("pending-delete domain must not alert, total=%d err=%v", total, err)
 	}
 }
+
+func TestRenewalPlatformHint(t *testing.T) {
+	cases := []struct {
+		name string
+		want string
+	}{
+		{"腾讯云 EdgeOne", "edgeone"},
+		{"阿里云 ESA", "aliyun_esa"},
+		{"Cloudflare", "cloudflare"},
+		{"腾讯云 DNSPod", ""},
+		{"其他", ""},
+		{"", ""},
+	}
+	for _, c := range cases {
+		if got := renewalPlatformHint(c.name); got != c.want {
+			t.Errorf("renewalPlatformHint(%q)=%q want %q", c.name, got, c.want)
+		}
+	}
+}

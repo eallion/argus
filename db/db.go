@@ -84,6 +84,9 @@ type Domain struct {
 	PlatformDetail          string     `json:"platform_detail"`
 	PlatformManual          bool       `json:"platform_manual"`
 	PlatformDetectedAt      *time.Time `json:"platform_detected_at"`
+	NSProvider              string     `json:"ns_provider"`
+	NSDetail                string     `json:"ns_detail"`
+	NSDetectedAt            *time.Time `json:"ns_detected_at"`
 	CreatedAt               time.Time  `json:"created_at"`
 	UpdatedAt               time.Time  `json:"updated_at"`
 }
@@ -248,6 +251,9 @@ func (d *DB) migrate() error {
 		platform_detail TEXT NOT NULL DEFAULT '',
 		platform_manual INTEGER NOT NULL DEFAULT 0,
 		platform_detected_at DATETIME,
+		ns_provider TEXT NOT NULL DEFAULT '',
+		ns_detail TEXT NOT NULL DEFAULT '',
+		ns_detected_at DATETIME,
 		created_at DATETIME NOT NULL,
 		updated_at DATETIME NOT NULL
 	);
@@ -405,6 +411,9 @@ func (d *DB) migrate() error {
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN platform_detail TEXT NOT NULL DEFAULT ''")
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN platform_manual INTEGER NOT NULL DEFAULT 0")
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN platform_detected_at DATETIME")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN ns_provider TEXT NOT NULL DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN ns_detail TEXT NOT NULL DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN ns_detected_at DATETIME")
 	_, _ = d.db.Exec("ALTER TABLE dns_sync_configs ADD COLUMN delete_grace_hours INTEGER NOT NULL DEFAULT 24")
 	_, _ = d.db.Exec("ALTER TABLE dns_sync_configs ADD COLUMN max_delete_percent INTEGER NOT NULL DEFAULT 50")
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0")
@@ -646,7 +655,8 @@ func (d *DB) GetAllDomains() ([]Domain, error) {
 		       last_checked_at, is_pinned, notify_disabled, cron_spec, created_at, updated_at,
 		       source, sync_config_id, sync_pending_delete, sync_missing_since, sync_missing_count,
 		       renewal_platform, renewal_mode, renewal_source, renewal_manual, renewal_failure_alert_days, renewal_detected_at, renewal_meta, renewal_error,
-		       platform_name, platform_source, platform_detail, platform_manual, platform_detected_at
+		       platform_name, platform_source, platform_detail, platform_manual, platform_detected_at,
+		       ns_provider, ns_detail, ns_detected_at
 		FROM domains
 		ORDER BY id ASC
 	`)
@@ -671,6 +681,7 @@ func (d *DB) GetAllDomains() ([]Domain, error) {
 			&dom.Source, &dom.SyncConfigID, &syncPendingInt, &dom.SyncMissingSince, &dom.SyncMissingCount,
 			&dom.RenewalPlatform, &dom.RenewalMode, &dom.RenewalSource, &renewalManualInt, &dom.RenewalFailureAlertDays, &dom.RenewalDetectedAt, &dom.RenewalMeta, &dom.RenewalError,
 			&dom.PlatformName, &dom.PlatformSource, &dom.PlatformDetail, &platformManualInt, &dom.PlatformDetectedAt,
+			&dom.NSProvider, &dom.NSDetail, &dom.NSDetectedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -702,7 +713,8 @@ func (d *DB) GetDomainByID(id int64) (*Domain, error) {
 		       last_checked_at, is_pinned, notify_disabled, cron_spec, created_at, updated_at,
 		       source, sync_config_id, sync_pending_delete, sync_missing_since, sync_missing_count,
 		       renewal_platform, renewal_mode, renewal_source, renewal_manual, renewal_failure_alert_days, renewal_detected_at, renewal_meta, renewal_error,
-		       platform_name, platform_source, platform_detail, platform_manual, platform_detected_at
+		       platform_name, platform_source, platform_detail, platform_manual, platform_detected_at,
+		       ns_provider, ns_detail, ns_detected_at
 		FROM domains
 		WHERE id = ?
 	`, id).Scan(
@@ -716,6 +728,7 @@ func (d *DB) GetDomainByID(id int64) (*Domain, error) {
 		&dom.Source, &dom.SyncConfigID, &syncPendingInt, &dom.SyncMissingSince, &dom.SyncMissingCount,
 		&dom.RenewalPlatform, &dom.RenewalMode, &dom.RenewalSource, &renewalManualInt, &dom.RenewalFailureAlertDays, &dom.RenewalDetectedAt, &dom.RenewalMeta, &dom.RenewalError,
 		&dom.PlatformName, &dom.PlatformSource, &dom.PlatformDetail, &platformManualInt, &dom.PlatformDetectedAt,
+		&dom.NSProvider, &dom.NSDetail, &dom.NSDetectedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -1920,5 +1933,15 @@ func (d *DB) UpdateDomainPlatform(id int64, name, source, detail string, manual 
 		SET platform_name = ?, platform_source = ?, platform_detail = ?, platform_manual = ?, platform_detected_at = ?, updated_at = ?
 		WHERE id = ?
 	`, name, source, detail, manualInt, detectedAt, time.Now().UTC(), id)
+	return err
+}
+
+// UpdateDomainNS stores the NS provider detected for the target's apex domain.
+func (d *DB) UpdateDomainNS(id int64, provider, detail string, detectedAt *time.Time) error {
+	_, err := d.db.Exec(`
+		UPDATE domains
+		SET ns_provider = ?, ns_detail = ?, ns_detected_at = ?, updated_at = ?
+		WHERE id = ?
+	`, provider, detail, detectedAt, time.Now().UTC(), id)
 	return err
 }

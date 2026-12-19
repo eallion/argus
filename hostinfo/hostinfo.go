@@ -53,13 +53,21 @@ var nsBrands = []struct {
 	name   string
 }{
 	{".ns.cloudflare.com", "Cloudflare"},
+	{".cloudflare.com", "Cloudflare"},
 	{".dnspod.net", "腾讯云 DNSPod"},
 	{".dnspod.com", "腾讯云 DNSPod"},
+	{".dnsv1.com", "腾讯云 DNSPod"},
+	{".dnsv2.com", "腾讯云 DNSPod"},
+	{".dnsv3.com", "腾讯云 DNSPod"},
+	{".dnsv4.com", "腾讯云 DNSPod"},
+	{".dnsv5.com", "腾讯云 DNSPod"},
 	{".hichina.com", "阿里云 DNS"},
 	{".alidns.com", "阿里云 DNS"},
+	{".aliyun.com", "阿里云 DNS"},
 	{".huaweicloud-dns.com", "华为云 DNS"},
 	{".huaweicloud-dns.net", "华为云 DNS"},
-	{".awsdns", "AWS Route 53"},
+	{".huaweicloud-dns.cn", "华为云 DNS"},
+	{".huaweicloud-dns.org", "华为云 DNS"},
 	{".domaincontrol.com", "GoDaddy"},
 	{".digitalocean.com", "DigitalOcean"},
 	{".vultr.com", "Vultr"},
@@ -71,6 +79,9 @@ var nsBrands = []struct {
 	{".name.com", "Name.com"},
 	{".azure-dns.com", "Azure DNS"},
 	{".azure-dns.net", "Azure DNS"},
+	{".azure-dns.org", "Azure DNS"},
+	{".azure-dns.info", "Azure DNS"},
+	{".volces.com", "火山引擎"},
 }
 
 var asnBrands = map[string]string{
@@ -163,6 +174,55 @@ func Detect(ctx context.Context, host, port, dnsProviderName string) Result {
 		return Result{Name: "其他", Source: "other", Detail: "IP: " + joinIPs(ips)}
 	}
 	return Result{Name: "其他", Source: "other", Detail: "无法解析 IP/NS"}
+}
+
+// DetectNS resolves NS records for the host's apex domain and returns the DNS provider brand.
+func DetectNS(ctx context.Context, host string) Result {
+	host = strings.TrimRight(strings.ToLower(strings.TrimSpace(host)), ".")
+	if host == "" || net.ParseIP(host) != nil {
+		return Result{Name: "其他", Source: "ns", Detail: "无 NS 记录"}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	lctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	apex := apexDomain(host)
+	records, err := net.DefaultResolver.LookupNS(lctx, apex)
+	if err != nil || len(records) == 0 {
+		return Result{Name: "其他", Source: "ns", Detail: "无法查询 NS 记录"}
+	}
+	names := make([]string, 0, len(records))
+	for _, r := range records {
+		if r == nil {
+			continue
+		}
+		name := strings.TrimRight(strings.ToLower(strings.TrimSpace(r.Host)), ".")
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return Result{Name: "其他", Source: "ns", Detail: "无法查询 NS 记录"}
+	}
+	detail := "NS: " + strings.Join(names, ", ")
+	for _, name := range names {
+		if brand := matchNSBrand(name); brand != "" {
+			return Result{Name: brand, Source: "ns", Detail: detail}
+		}
+	}
+	return Result{Name: "其他", Source: "ns", Detail: detail}
+}
+
+func matchNSBrand(host string) string {
+	host = strings.TrimRight(strings.ToLower(strings.TrimSpace(host)), ".")
+	if strings.Contains(host, "awsdns-") {
+		return "AWS Route 53"
+	}
+	if strings.Contains(host, "eo.dnse") || strings.Contains(host, "edgeone") {
+		return "腾讯云 EdgeOne"
+	}
+	return matchSuffix(host, nsBrands)
 }
 
 func lookupCNAMEChain(ctx context.Context, host string) []string {

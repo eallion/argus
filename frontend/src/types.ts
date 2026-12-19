@@ -89,6 +89,9 @@ export interface Domain {
   platform_detail?: string;
   platform_manual?: boolean;
   platform_detected_at?: string | null;
+  ns_provider?: string;
+  ns_detail?: string;
+  ns_detected_at?: string | null;
   created_at: string;
   updated_at: string;
 }

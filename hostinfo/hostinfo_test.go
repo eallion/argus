@@ -44,3 +44,23 @@ func TestASNQueryName(t *testing.T) {
 		t.Fatal("ipv6 asn query should not be empty")
 	}
 }
+
+func TestMatchNSBrand(t *testing.T) {
+	cases := []struct {
+		host string
+		want string
+	}{
+		{"ns1.cloudflare.com", "Cloudflare"},
+		{"f1g1ns1.dnspod.net", "腾讯云 DNSPod"},
+		{"ns1.dnsv2.com", "腾讯云 DNSPod"},
+		{"dns1.hichina.com", "阿里云 DNS"},
+		{"ns-123.awsdns-45.com", "AWS Route 53"},
+		{"ns1.eo.dnse0.com", "腾讯云 EdgeOne"},
+		{"ns1.unknown.example", ""},
+	}
+	for _, c := range cases {
+		if got := matchNSBrand(c.host); got != c.want {
+			t.Errorf("matchNSBrand(%q)=%q want %q", c.host, got, c.want)
+		}
+	}
+}

@@ -187,3 +187,26 @@ func TestUpdateDomainPlatform(t *testing.T) {
 		t.Fatalf("manual platform not stored: %+v", got)
 	}
 }
+
+func TestUpdateDomainNS(t *testing.T) {
+	d, err := InitDB(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	defer d.Close()
+	dom, err := d.AddDomain("ns.example.com", "443", true, false, false, "", false, false, "")
+	if err != nil {
+		t.Fatalf("AddDomain: %v", err)
+	}
+	now := time.Now().UTC()
+	if err := d.UpdateDomainNS(dom.ID, "Cloudflare", "NS: ns1.cloudflare.com", &now); err != nil {
+		t.Fatalf("UpdateDomainNS: %v", err)
+	}
+	got, err := d.GetDomainByID(dom.ID)
+	if err != nil {
+		t.Fatalf("GetDomainByID: %v", err)
+	}
+	if got.NSProvider != "Cloudflare" || got.NSDetail != "NS: ns1.cloudflare.com" || got.NSDetectedAt == nil {
+		t.Fatalf("unexpected ns fields: %+v", got)
+	}
+}

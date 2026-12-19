@@ -316,7 +316,7 @@ export default function App() {
     }
   };
 
-  const handleDeleteDomain = async (dom: Domain) => {
+  const handleDeleteDomain = async (dom: Domain): Promise<boolean> => {
     const ok = await requestConfirm({
       message: `确定要移除监控目标 ${dom.host} 吗？移除后将停止该目标的证书与状态巡检。`,
       okText: "删除",
@@ -324,13 +324,15 @@ export default function App() {
       danger: true,
       title: "删除监控目标",
     });
-    if (!ok) return;
+    if (!ok) return false;
     try {
       await domainsApi.remove(dom.id);
       toast(`已成功移除 ${dom.host}`, "info");
       await refreshDomains(false);
+      return true;
     } catch {
       // handled centrally
+      return false;
     }
   };
 
@@ -408,10 +410,6 @@ export default function App() {
     } else if (ret?.type === "domainApi") {
       setDomainApiModal({ open: true, apex: ret.apex });
     }
-  };
-
-  const openDomainApi = (apex: string) => {
-    setDomainApiModal({ open: true, apex });
   };
 
   const openDomainApiFromSettings = (apex: string) => {
@@ -531,8 +529,6 @@ export default function App() {
           setEditingDomain(dom);
           setDomainModalOpen(true);
         }}
-        onDeleteDomain={(dom) => void handleDeleteDomain(dom)}
-        onOpenDomainApi={(apex) => openDomainApi(apex)}
       />
 
       <DomainModal
@@ -543,6 +539,17 @@ export default function App() {
           setEditingDomain(null);
         }}
         onSaved={() => refreshDomains(false)}
+        onDelete={
+          editingDomain
+            ? async () => {
+                const ok = await handleDeleteDomain(editingDomain);
+                if (ok) {
+                  setDomainModalOpen(false);
+                  setEditingDomain(null);
+                }
+              }
+            : undefined
+        }
         onSwitchBatch={() => {
           setDomainModalOpen(false);
           setEditingDomain(null);

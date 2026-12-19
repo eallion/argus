@@ -258,8 +258,12 @@ func (s *Service) checkDomain(ctx context.Context, dom *db.Domain) (*db.Domain, 
 
 	updated, err := s.db.GetDomainByID(dom.ID)
 	if err == nil && updated != nil {
-		s.detectRenewalIfNeeded(ctx, updated)
+		// Detect the hosting platform first so renewal inspection can pick the matching provider credential.
 		s.detectPlatformIfNeeded(ctx, updated)
+		if refreshed, rerr := s.db.GetDomainByID(dom.ID); rerr == nil && refreshed != nil {
+			updated = refreshed
+		}
+		s.detectRenewalIfNeeded(ctx, updated)
 		if refreshed, rerr := s.db.GetDomainByID(dom.ID); rerr == nil && refreshed != nil {
 			updated = refreshed
 		}
@@ -272,16 +276,18 @@ func (s *Service) detectRenewalIfNeeded(ctx context.Context, dom *db.Domain) {
 	if dom == nil || dom.RenewalManual {
 		return
 	}
-	if dom.RenewalDetectedAt != nil && time.Since(*dom.RenewalDetectedAt) < 24*time.Hour {
+	// Cache only successful detections for 24h; empty or failed attempts retry on every check.
+	if dom.RenewalMode != "" && dom.RenewalDetectedAt != nil && time.Since(*dom.RenewalDetectedAt) < 24*time.Hour {
 		return
 	}
 	apex := strings.ToLower(checker.GetApexDomain(dom.Host))
 	if apex == "" {
 		apex = strings.ToLower(dom.Host)
 	}
+	hint := renewalPlatformHint(dom.PlatformName)
 	var creds []renewal.Credential
 	seen := make(map[string]bool)
-	addCred := func(providerType, key, secret, zoneID string, extra map[string]string) {
+	addCred := func(providerType, key, secret, zoneID string) {
 		pt := strings.ToLower(strings.TrimSpace(providerType))
 		if pt == "" || strings.TrimSpace(key) == "" {
 			return
@@ -291,7 +297,29 @@ func (s *Service) detectRenewalIfNeeded(ctx context.Context, dom *db.Domain) {
 			return
 		}
 		seen[sig] = true
-		creds = append(creds, renewal.Credential{ProviderType: pt, AuthKey: key, AuthSecret: secret, ZoneID: zoneID, Extra: extra})
+		creds = append(creds, renewal.Credential{ProviderType: pt, AuthKey: key, AuthSecret: secret, ZoneID: zoneID})
+	}
+	// addProvider reuses DNS provider credentials. Explicit credentials for a supported
+	// renewal platform are always tried; DNS-only credentials (tencent/aliyun) are only
+	// cross-mapped when the detected platform matches, and their DNS zone ID is not reused.
+	addProvider := func(providerType, key, secret, zoneID string) {
+		pt := strings.ToLower(strings.TrimSpace(providerType))
+		switch pt {
+		case "cloudflare":
+			addCred("cloudflare", key, secret, zoneID)
+		case "aliyun_esa":
+			addCred("aliyun_esa", key, secret, zoneID)
+		case "edgeone":
+			addCred("edgeone", key, secret, zoneID)
+		case "aliyun":
+			if hint == "aliyun_esa" {
+				addCred("aliyun_esa", key, secret, "")
+			}
+		case "tencent":
+			if hint == "edgeone" {
+				addCred("edgeone", key, secret, "")
+			}
+		}
 	}
 	if configs, err := s.db.ListDNSSyncConfigs(); err == nil {
 		for _, c := range configs {
@@ -299,22 +327,25 @@ func (s *Service) detectRenewalIfNeeded(ctx context.Context, dom *db.Domain) {
 				continue
 			}
 			if p, perr := s.db.GetDNSProviderByID(c.ProviderID); perr == nil && p != nil {
-				addCred(p.ProviderType, p.AuthKey, p.AuthSecret, c.ZoneID, nil)
+				addProvider(p.ProviderType, p.AuthKey, p.AuthSecret, c.ZoneID)
 			}
 		}
 	}
-	// Reuse DNS provider accounts for renewal inspection. Multiple accounts of the same platform are all tried.
 	if providers, err := s.db.ListDNSProviders(); err == nil {
 		for _, p := range providers {
-			addCred(p.ProviderType, p.AuthKey, p.AuthSecret, "", nil)
+			addProvider(p.ProviderType, p.AuthKey, p.AuthSecret, "")
 		}
 	}
 
 	det, detectErr := renewal.Detect(ctx, dom.Host, dom.Port, creds)
 	now := time.Now().UTC()
 	if detectErr != nil && renewal.IsPermissionError(detectErr) {
-		_ = s.db.UpdateDomainRenewal(dom.ID, "", "", renewal.SourceAPI, false, 0, &now, "", detectErr.Error())
-		return
+		errPlatform := renewal.PermissionErrorPlatform(detectErr)
+		// Ignore permission errors from a platform unrelated to the detected hosting platform.
+		if hint == "" || errPlatform == "" || hint == errPlatform {
+			_ = s.db.UpdateDomainRenewal(dom.ID, "", "", renewal.SourceAPI, false, 0, &now, "", detectErr.Error())
+			return
+		}
 	}
 	if det.Mode != "" {
 		_ = s.db.UpdateDomainRenewal(dom.ID, det.Platform, det.Mode, det.Source, false, det.FailureAlertDays, &now, det.MetaJSON(), "")
@@ -324,30 +355,49 @@ func (s *Service) detectRenewalIfNeeded(ctx context.Context, dom *db.Domain) {
 	_ = s.db.UpdateDomainRenewal(dom.ID, "", "", "", false, 0, &now, "", "")
 }
 
+func renewalPlatformHint(platformName string) string {
+	name := strings.ToLower(strings.TrimSpace(platformName))
+	switch {
+	case strings.Contains(name, "edgeone"):
+		return "edgeone"
+	case strings.Contains(name, "esa"):
+		return "aliyun_esa"
+	case strings.Contains(name, "cloudflare"):
+		return "cloudflare"
+	default:
+		return ""
+	}
+}
+
 func (s *Service) detectPlatformIfNeeded(ctx context.Context, dom *db.Domain) {
-	// Manual lock wins; otherwise detection follows the target's own inspection cadence.
-	if dom == nil || dom.PlatformManual {
+	// Detection follows the target's own inspection cadence. A manual platform lock
+	// only protects the hosting platform value; NS detection keeps running.
+	if dom == nil {
 		return
 	}
-	apex := strings.ToLower(checker.GetApexDomain(dom.Host))
-	if apex == "" {
-		apex = strings.ToLower(dom.Host)
-	}
-	providerName := ""
-	if configs, err := s.db.ListDNSSyncConfigs(); err == nil {
-		for _, c := range configs {
-			if c.ProviderID <= 0 || !strings.EqualFold(strings.TrimRight(strings.ToLower(c.Domain), "."), apex) {
-				continue
-			}
-			if p, perr := s.db.GetDNSProviderByID(c.ProviderID); perr == nil && p != nil {
-				providerName = providerTypeDisplayName(p.ProviderType)
-				break
+	now := time.Now().UTC()
+	if !dom.PlatformManual {
+		apex := strings.ToLower(checker.GetApexDomain(dom.Host))
+		if apex == "" {
+			apex = strings.ToLower(dom.Host)
+		}
+		providerName := ""
+		if configs, err := s.db.ListDNSSyncConfigs(); err == nil {
+			for _, c := range configs {
+				if c.ProviderID <= 0 || !strings.EqualFold(strings.TrimRight(strings.ToLower(c.Domain), "."), apex) {
+					continue
+				}
+				if p, perr := s.db.GetDNSProviderByID(c.ProviderID); perr == nil && p != nil {
+					providerName = providerTypeDisplayName(p.ProviderType)
+					break
+				}
 			}
 		}
+		res := hostinfo.Detect(ctx, dom.Host, dom.Port, providerName)
+		_ = s.db.UpdateDomainPlatform(dom.ID, res.Name, res.Source, res.Detail, false, &now)
 	}
-	res := hostinfo.Detect(ctx, dom.Host, dom.Port, providerName)
-	now := time.Now().UTC()
-	_ = s.db.UpdateDomainPlatform(dom.ID, res.Name, res.Source, res.Detail, false, &now)
+	nsRes := hostinfo.DetectNS(ctx, dom.Host)
+	_ = s.db.UpdateDomainNS(dom.ID, nsRes.Name, nsRes.Detail, &now)
 }
 
 func providerTypeDisplayName(providerType string) string {

@@ -19,6 +19,7 @@ interface DomainModalProps {
   domain: Domain | null;
   onClose: () => void;
   onSaved: () => Promise<void> | void;
+  onDelete?: () => void | Promise<void>;
   onSwitchBatch: () => void;
   onSwitchApi: () => void;
 }
@@ -28,6 +29,7 @@ export function DomainModal({
   domain,
   onClose,
   onSaved,
+  onDelete,
   onSwitchBatch,
   onSwitchApi,
 }: DomainModalProps) {
@@ -477,6 +479,17 @@ export function DomainModal({
 
         <ModalFooter className="-mx-5 -mb-5 mt-1">
           <div className="flex flex-wrap items-center gap-2">
+            {domain && onDelete && (
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                icon={<Trash size={14} />}
+                onClick={() => void onDelete()}
+              >
+                删除目标
+              </Button>
+            )}
             <Button
               type="button"
               variant="secondary"

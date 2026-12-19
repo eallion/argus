@@ -101,6 +101,15 @@ func IsPermissionError(err error) bool {
 	return errors.As(err, &pe)
 }
 
+// PermissionErrorPlatform returns the platform associated with a permission error.
+func PermissionErrorPlatform(err error) string {
+	var pe *PermissionError
+	if errors.As(err, &pe) {
+		return pe.Platform
+	}
+	return ""
+}
+
 // Detection is the outcome of platform renewal inspection.
 type Detection struct {
 	Platform         string

@@ -1011,14 +1011,14 @@ export function Dashboard(props: DashboardProps) {
                     </>
                   ) : (
                     <>
-                      <Table.Head className="w-[30%]">
+                      <Table.Head className="w-[33%]">
                         {viewMode === "subdomains"
                           ? "监控目标 (子域名 / 根域名)"
                           : "监控目标 (Host)"}
                       </Table.Head>
-                      <Table.Head className="w-[41%]">SSL 证书有效期</Table.Head>
+                      <Table.Head className="w-[39%]">SSL 证书有效期</Table.Head>
                       <Table.Head className="w-[12%]">最近巡检时间</Table.Head>
-                      <Table.Head className="w-[17%] text-right">操作</Table.Head>
+                      <Table.Head className="w-[16%] text-right">操作</Table.Head>
                     </>
                   )}
                 </Table.Row>
@@ -1107,7 +1107,7 @@ export function Dashboard(props: DashboardProps) {
                               type="button"
                               onClick={() => navigateToSubdomains(g.apex)}
                               title="点击进入二级页面查看子域名列表"
-                              className="inline-flex items-center gap-1.5 font-mono text-base font-semibold text-kumo-link hover:underline"
+                              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap font-mono text-base font-semibold text-kumo-link hover:underline"
                             >
                               <Globe size={14} />
                               <span>{g.apex}</span>
@@ -1273,93 +1273,109 @@ export function Dashboard(props: DashboardProps) {
                     const sslErrorTip = dom.ssl_error
                       ? `失败原因: ${dom.ssl_error}`
                       : undefined;
+                    const hasSecondaryBadges =
+                      (dom.check_ssl !== false && dom.multi_host) ||
+                      (dom.check_ssl !== false &&
+                        !dom.multi_host &&
+                        nodes.length > 1) ||
+                      !!dom.cron_spec ||
+                      dom.notify_disabled ||
+                      dom.sync_pending_delete ||
+                      dom.renewal_mode === "auto" ||
+                      !!dom.renewal_error;
                     return (
                       <Table.Row key={dom.id} data-domain-id={dom.id}>
                         <Table.Cell>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <Button
-                              variant="ghost"
-                              shape="square"
-                              size="xs"
-                              icon={
-                                <Star
-                                  size={14}
-                                  weight={dom.is_pinned ? "fill" : "regular"}
-                                  className={
-                                    dom.is_pinned ? "text-kumo-warning" : ""
-                                  }
-                                />
-                              }
-                              aria-label={
-                                dom.is_pinned ? "取消置顶目标" : "置顶目标"
-                              }
-                              title={
-                                dom.is_pinned
-                                  ? "已置顶（点击取消置顶）"
-                                  : "点击置顶此监控目标"
-                              }
-                              onClick={() => void handleTogglePinDomain(dom)}
-                            />
-                            <a
-                              href={targetUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title={dom.host}
-                              className="block max-w-[18rem] truncate font-mono text-base font-medium text-kumo-link hover:underline"
-                            >
-                              {dom.host}
-                            </a>
-                            {dom.port && dom.port !== "443" && (
-                              <Badge variant="neutral">:{dom.port}</Badge>
-                            )}
-                            {dom.platform_name && (
-                              <span title={`${platformSourceLabel(dom.platform_source)}${dom.platform_detail ? ` · ${dom.platform_detail}` : ""}`}>
-                                <Badge variant={dom.platform_source === "manual" ? "info" : dom.platform_source === "private" ? "warning" : "neutral"}>
-                                  {dom.platform_name}
-                                </Badge>
-                              </span>
-                            )}
-                            {dom.check_ssl !== false && dom.multi_host && (
-                              <Badge variant="purple">
-                                多主机
-                              </Badge>
-                            )}
-                            {dom.check_ssl !== false &&
-                              !dom.multi_host &&
-                              nodes.length > 1 && (
-                                <Badge variant="blue">
-                                  多节点
-                                </Badge>
-                              )}
-                            {dom.cron_spec && (
-                              <Badge variant="purple">
-                                计划: {dom.cron_spec}
-                              </Badge>
-                            )}
-                            {dom.notify_disabled && (
-                              <Badge
-                                variant="neutral"
-                                icon={<BellSlash size={11} />}
+                          <div className="flex flex-col gap-1.5">
+                            <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
+                              <Button
+                                variant="ghost"
+                                shape="square"
+                                size="xs"
+                                icon={
+                                  <Star
+                                    size={14}
+                                    weight={dom.is_pinned ? "fill" : "regular"}
+                                    className={
+                                      dom.is_pinned ? "text-kumo-warning" : ""
+                                    }
+                                  />
+                                }
+                                aria-label={
+                                  dom.is_pinned ? "取消置顶目标" : "置顶目标"
+                                }
+                                title={
+                                  dom.is_pinned
+                                    ? "已置顶（点击取消置顶）"
+                                    : "点击置顶此监控目标"
+                                }
+                                onClick={() => void handleTogglePinDomain(dom)}
+                              />
+                              <a
+                                href={targetUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={dom.host}
+                                className="min-w-0 max-w-[18rem] truncate font-mono text-base font-medium text-kumo-link hover:underline"
                               >
-                                免打扰
-                              </Badge>
-                            )}
-                            {dom.sync_pending_delete && (
-                              <span title="DNS 记录已缺失，等待下次同步确认或宽限期后删除；期间不发通知">
-                                <Badge variant="error">待删除</Badge>
-                              </span>
-                            )}
-                            {dom.renewal_mode === "auto" && (
-                              <span title={`由 ${dom.renewal_platform || "平台"} 自动续期；仅在续期失败窗口告警`}>
-                                <Badge variant="success">
-                                  自动续期 · {dom.renewal_platform || "平台"}
-                                </Badge>
-                              </span>
-                            )}
-                            {dom.renewal_error && (
-                              <span title={dom.renewal_error}>
-                                <Badge variant="error">续期凭据无权限</Badge>
-                              </span>
+                                {dom.host}
+                              </a>
+                              {dom.port && dom.port !== "443" && (
+                                <Badge variant="neutral">:{dom.port}</Badge>
+                              )}
+                              {dom.platform_name && (
+                                <span title={`${platformSourceLabel(dom.platform_source)}${dom.platform_detail ? ` · ${dom.platform_detail}` : ""}`}>
+                                  <Badge variant={dom.platform_source === "manual" ? "info" : dom.platform_source === "private" ? "warning" : "neutral"}>
+                                    {dom.platform_name}
+                                  </Badge>
+                                </span>
+                              )}
+                            </div>
+                            {hasSecondaryBadges && (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {dom.check_ssl !== false && dom.multi_host && (
+                                  <Badge variant="purple">
+                                    多主机
+                                  </Badge>
+                                )}
+                                {dom.check_ssl !== false &&
+                                  !dom.multi_host &&
+                                  nodes.length > 1 && (
+                                    <Badge variant="blue">
+                                      多节点
+                                    </Badge>
+                                  )}
+                                {dom.cron_spec && (
+                                  <Badge variant="purple">
+                                    计划: {dom.cron_spec}
+                                  </Badge>
+                                )}
+                                {dom.notify_disabled && (
+                                  <Badge
+                                    variant="neutral"
+                                    icon={<BellSlash size={11} />}
+                                  >
+                                    免打扰
+                                  </Badge>
+                                )}
+                                {dom.sync_pending_delete && (
+                                  <span title="DNS 记录已缺失，等待下次同步确认或宽限期后删除；期间不发通知">
+                                    <Badge variant="error">待删除</Badge>
+                                  </span>
+                                )}
+                                {dom.renewal_mode === "auto" && (
+                                  <span title={`由 ${dom.renewal_platform || "平台"} 自动续期；仅在续期失败窗口告警`}>
+                                    <Badge variant="success">
+                                      自动续期 · {dom.renewal_platform || "平台"}
+                                    </Badge>
+                                  </span>
+                                )}
+                                {dom.renewal_error && (
+                                  <span title={dom.renewal_error}>
+                                    <Badge variant="error">续期凭据无权限</Badge>
+                                  </span>
+                                )}
+                              </div>
                             )}
                           </div>
                         </Table.Cell>

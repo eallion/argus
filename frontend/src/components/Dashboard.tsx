@@ -636,7 +636,7 @@ function groupSummaryBadgeLabels(g: DomainGroup): string[] {
 
 function hostBadgeLabels(d: Domain): string[] {
   const labels: string[] = [];
-  if (d.port && d.port !== "443") labels.push(`:${d.port}`);
+  if (d.port && d.port !== "443") labels.push("非标端口");
   if (d.platform_name) labels.push(d.platform_name);
   if (d.check_ssl !== false && d.multi_host) labels.push("多主机");
   if (

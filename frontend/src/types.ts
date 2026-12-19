@@ -84,6 +84,11 @@ export interface Domain {
   renewal_detected_at?: string | null;
   renewal_meta?: string;
   renewal_error?: string;
+  platform_name?: string;
+  platform_source?: string;
+  platform_detail?: string;
+  platform_manual?: boolean;
+  platform_detected_at?: string | null;
   created_at: string;
   updated_at: string;
 }

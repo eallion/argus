@@ -39,6 +39,8 @@ export function DomainModal({
   const [checkSSL, setCheckSSL] = useState(true);
   const [checkDomain, setCheckDomain] = useState(false);
   const [noCheck, setNoCheck] = useState(false);
+  const [platformName, setPlatformName] = useState("");
+  const [platformManual, setPlatformManual] = useState(false);
   const [multiHost, setMultiHost] = useState(false);
   const [nodes, setNodes] = useState<HostNodeForm[]>([]);
   const [nodeType, setNodeType] = useState("A");
@@ -60,6 +62,8 @@ export function DomainModal({
       setCheckSSL(ssl);
       setCheckDomain(domain.check_domain);
       setNoCheck(!ssl && !domain.check_domain);
+      setPlatformName(domain.platform_name || "");
+      setPlatformManual(!!domain.platform_manual);
       setMultiHost(!!domain.multi_host);
 
       const parsedNodes: HostNodeForm[] = [];
@@ -116,6 +120,8 @@ export function DomainModal({
       setCheckSSL(true);
       setCheckDomain(false);
       setNoCheck(false);
+      setPlatformName("");
+      setPlatformManual(false);
       setMultiHost(false);
       setNodes([]);
     }
@@ -201,6 +207,10 @@ export function DomainModal({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (platformManual && !platformName.trim()) {
+      toast("手动指定平台时，平台名称不能为空", "warning");
+      return;
+    }
     if (checkSSL && multiHost && nodes.length === 0) {
       toast("已启用多主机模式，请至少添加一个探测节点", "error");
       return;
@@ -215,6 +225,8 @@ export function DomainModal({
       is_pinned: isPinned,
       notify_disabled: notifyDisabled,
       cron_spec: cronSpec.trim(),
+      platform_name: platformManual ? platformName.trim() : "",
+      platform_manual: platformManual,
     };
     setSaving(true);
     try {
@@ -259,6 +271,22 @@ export function DomainModal({
             onChange={(e) => setPort(e.target.value)}
           />
         )}
+
+        <div className="rounded-lg border border-kumo-line bg-kumo-recessed p-3">
+          <Checkbox
+            label="锁定平台（手动指定，不再自动识别）"
+            checked={platformManual}
+            onCheckedChange={(v) => setPlatformManual(!!v)}
+          />
+          <Input
+            label="平台名称"
+            placeholder="例如：Cloudflare、阿里云、内网"
+            description="不勾选时随巡检自动识别：CNAME → 托管/CDN 品牌；IP → ASN 厂商；内网 IP 标记为内网；家宽或未知厂商标记为其他。勾选并填写后锁定，不再被自动识别覆盖；取消勾选恢复自动识别。"
+            value={platformName}
+            disabled={!platformManual}
+            onChange={(e) => setPlatformName(e.target.value)}
+          />
+        </div>
 
         <Input
           label="独立巡检任务计划 (可选)"

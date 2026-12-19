@@ -79,6 +79,11 @@ type Domain struct {
 	RenewalDetectedAt       *time.Time `json:"renewal_detected_at"`
 	RenewalMeta             string     `json:"renewal_meta"`
 	RenewalError            string     `json:"renewal_error"`
+	PlatformName            string     `json:"platform_name"`
+	PlatformSource          string     `json:"platform_source"`
+	PlatformDetail          string     `json:"platform_detail"`
+	PlatformManual          bool       `json:"platform_manual"`
+	PlatformDetectedAt      *time.Time `json:"platform_detected_at"`
 	CreatedAt               time.Time  `json:"created_at"`
 	UpdatedAt               time.Time  `json:"updated_at"`
 }
@@ -238,6 +243,11 @@ func (d *DB) migrate() error {
 		renewal_detected_at DATETIME,
 		renewal_meta TEXT NOT NULL DEFAULT '',
 		renewal_error TEXT NOT NULL DEFAULT '',
+		platform_name TEXT NOT NULL DEFAULT '',
+		platform_source TEXT NOT NULL DEFAULT '',
+		platform_detail TEXT NOT NULL DEFAULT '',
+		platform_manual INTEGER NOT NULL DEFAULT 0,
+		platform_detected_at DATETIME,
 		created_at DATETIME NOT NULL,
 		updated_at DATETIME NOT NULL
 	);
@@ -390,6 +400,11 @@ func (d *DB) migrate() error {
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN renewal_detected_at DATETIME")
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN renewal_meta TEXT NOT NULL DEFAULT ''")
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN renewal_error TEXT NOT NULL DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN platform_name TEXT NOT NULL DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN platform_source TEXT NOT NULL DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN platform_detail TEXT NOT NULL DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN platform_manual INTEGER NOT NULL DEFAULT 0")
+	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN platform_detected_at DATETIME")
 	_, _ = d.db.Exec("ALTER TABLE dns_sync_configs ADD COLUMN delete_grace_hours INTEGER NOT NULL DEFAULT 24")
 	_, _ = d.db.Exec("ALTER TABLE dns_sync_configs ADD COLUMN max_delete_percent INTEGER NOT NULL DEFAULT 50")
 	_, _ = d.db.Exec("ALTER TABLE domains ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0")
@@ -630,7 +645,8 @@ func (d *DB) GetAllDomains() ([]Domain, error) {
 		       last_alert_ssl_tier, last_alert_domain_tier, last_alert_ssl_at, last_alert_domain_at,
 		       last_checked_at, is_pinned, notify_disabled, cron_spec, created_at, updated_at,
 		       source, sync_config_id, sync_pending_delete, sync_missing_since, sync_missing_count,
-		       renewal_platform, renewal_mode, renewal_source, renewal_manual, renewal_failure_alert_days, renewal_detected_at, renewal_meta, renewal_error
+		       renewal_platform, renewal_mode, renewal_source, renewal_manual, renewal_failure_alert_days, renewal_detected_at, renewal_meta, renewal_error,
+		       platform_name, platform_source, platform_detail, platform_manual, platform_detected_at
 		FROM domains
 		ORDER BY id ASC
 	`)
@@ -643,7 +659,7 @@ func (d *DB) GetAllDomains() ([]Domain, error) {
 	for rows.Next() {
 		var dom Domain
 		var checkSSLInt, checkDomInt, multiHostInt, isPinnedInt, notifyDisabledInt, certChangedInt int
-		var syncPendingInt, renewalManualInt int
+		var syncPendingInt, renewalManualInt, platformManualInt int
 		if err := rows.Scan(
 			&dom.ID, &dom.Host, &dom.Port, &checkSSLInt, &checkDomInt, &multiHostInt, &dom.HostsList, &dom.SSLDetails,
 			&dom.SSLCertFingerprint, &dom.SSLCertInfo,
@@ -654,6 +670,7 @@ func (d *DB) GetAllDomains() ([]Domain, error) {
 			&dom.LastCheckedAt, &isPinnedInt, &notifyDisabledInt, &dom.CronSpec, &dom.CreatedAt, &dom.UpdatedAt,
 			&dom.Source, &dom.SyncConfigID, &syncPendingInt, &dom.SyncMissingSince, &dom.SyncMissingCount,
 			&dom.RenewalPlatform, &dom.RenewalMode, &dom.RenewalSource, &renewalManualInt, &dom.RenewalFailureAlertDays, &dom.RenewalDetectedAt, &dom.RenewalMeta, &dom.RenewalError,
+			&dom.PlatformName, &dom.PlatformSource, &dom.PlatformDetail, &platformManualInt, &dom.PlatformDetectedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -665,6 +682,7 @@ func (d *DB) GetAllDomains() ([]Domain, error) {
 		dom.SSLCertChanged = (certChangedInt == 1)
 		dom.SyncPendingDelete = (syncPendingInt == 1)
 		dom.RenewalManual = (renewalManualInt == 1)
+		dom.PlatformManual = (platformManualInt == 1)
 		domains = append(domains, dom)
 	}
 	return domains, rows.Err()
@@ -673,7 +691,7 @@ func (d *DB) GetAllDomains() ([]Domain, error) {
 func (d *DB) GetDomainByID(id int64) (*Domain, error) {
 	var dom Domain
 	var checkSSLInt, checkDomInt, multiHostInt, isPinnedInt, notifyDisabledInt, certChangedInt int
-	var syncPendingInt, renewalManualInt int
+	var syncPendingInt, renewalManualInt, platformManualInt int
 	err := d.db.QueryRow(`
 		SELECT id, host, port, check_ssl, check_domain, multi_host, hosts_list, ssl_details,
 		       ssl_cert_fingerprint, ssl_cert_info,
@@ -683,7 +701,8 @@ func (d *DB) GetDomainByID(id int64) (*Domain, error) {
 		       last_alert_ssl_tier, last_alert_domain_tier, last_alert_ssl_at, last_alert_domain_at,
 		       last_checked_at, is_pinned, notify_disabled, cron_spec, created_at, updated_at,
 		       source, sync_config_id, sync_pending_delete, sync_missing_since, sync_missing_count,
-		       renewal_platform, renewal_mode, renewal_source, renewal_manual, renewal_failure_alert_days, renewal_detected_at, renewal_meta, renewal_error
+		       renewal_platform, renewal_mode, renewal_source, renewal_manual, renewal_failure_alert_days, renewal_detected_at, renewal_meta, renewal_error,
+		       platform_name, platform_source, platform_detail, platform_manual, platform_detected_at
 		FROM domains
 		WHERE id = ?
 	`, id).Scan(
@@ -696,6 +715,7 @@ func (d *DB) GetDomainByID(id int64) (*Domain, error) {
 		&dom.LastCheckedAt, &isPinnedInt, &notifyDisabledInt, &dom.CronSpec, &dom.CreatedAt, &dom.UpdatedAt,
 		&dom.Source, &dom.SyncConfigID, &syncPendingInt, &dom.SyncMissingSince, &dom.SyncMissingCount,
 		&dom.RenewalPlatform, &dom.RenewalMode, &dom.RenewalSource, &renewalManualInt, &dom.RenewalFailureAlertDays, &dom.RenewalDetectedAt, &dom.RenewalMeta, &dom.RenewalError,
+		&dom.PlatformName, &dom.PlatformSource, &dom.PlatformDetail, &platformManualInt, &dom.PlatformDetectedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -708,6 +728,7 @@ func (d *DB) GetDomainByID(id int64) (*Domain, error) {
 	dom.SSLCertChanged = (certChangedInt == 1)
 	dom.SyncPendingDelete = (syncPendingInt == 1)
 	dom.RenewalManual = (renewalManualInt == 1)
+	dom.PlatformManual = (platformManualInt == 1)
 	return &dom, nil
 }
 
@@ -1886,4 +1907,18 @@ func (d *DB) ListDNSSyncChanges(runID int64) ([]DNSSyncChange, error) {
 		list = append(list, c)
 	}
 	return list, rows.Err()
+}
+
+// UpdateDomainPlatform stores hosting/DNS platform detection or manual override.
+func (d *DB) UpdateDomainPlatform(id int64, name, source, detail string, manual bool, detectedAt *time.Time) error {
+	manualInt := 0
+	if manual {
+		manualInt = 1
+	}
+	_, err := d.db.Exec(`
+		UPDATE domains
+		SET platform_name = ?, platform_source = ?, platform_detail = ?, platform_manual = ?, platform_detected_at = ?, updated_at = ?
+		WHERE id = ?
+	`, name, source, detail, manualInt, detectedAt, time.Now().UTC(), id)
+	return err
 }

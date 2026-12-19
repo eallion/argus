@@ -12,6 +12,8 @@ import (
 
 	"argus/checker"
 	"argus/db"
+	"argus/dns_provider"
+	"argus/hostinfo"
 	"argus/notifier"
 	"argus/renewal"
 )
@@ -257,6 +259,7 @@ func (s *Service) checkDomain(ctx context.Context, dom *db.Domain) (*db.Domain, 
 	updated, err := s.db.GetDomainByID(dom.ID)
 	if err == nil && updated != nil {
 		s.detectRenewalIfNeeded(ctx, updated)
+		s.detectPlatformIfNeeded(ctx, updated)
 		if refreshed, rerr := s.db.GetDomainByID(dom.ID); rerr == nil && refreshed != nil {
 			updated = refreshed
 		}
@@ -319,6 +322,41 @@ func (s *Service) detectRenewalIfNeeded(ctx context.Context, dom *db.Domain) {
 	}
 	// Cache empty detection attempt and clear stale platform labels.
 	_ = s.db.UpdateDomainRenewal(dom.ID, "", "", "", false, 0, &now, "", "")
+}
+
+func (s *Service) detectPlatformIfNeeded(ctx context.Context, dom *db.Domain) {
+	// Manual lock wins; otherwise detection follows the target's own inspection cadence.
+	if dom == nil || dom.PlatformManual {
+		return
+	}
+	apex := strings.ToLower(checker.GetApexDomain(dom.Host))
+	if apex == "" {
+		apex = strings.ToLower(dom.Host)
+	}
+	providerName := ""
+	if configs, err := s.db.ListDNSSyncConfigs(); err == nil {
+		for _, c := range configs {
+			if c.ProviderID <= 0 || !strings.EqualFold(strings.TrimRight(strings.ToLower(c.Domain), "."), apex) {
+				continue
+			}
+			if p, perr := s.db.GetDNSProviderByID(c.ProviderID); perr == nil && p != nil {
+				providerName = providerTypeDisplayName(p.ProviderType)
+				break
+			}
+		}
+	}
+	res := hostinfo.Detect(ctx, dom.Host, dom.Port, providerName)
+	now := time.Now().UTC()
+	_ = s.db.UpdateDomainPlatform(dom.ID, res.Name, res.Source, res.Detail, false, &now)
+}
+
+func providerTypeDisplayName(providerType string) string {
+	for _, meta := range dns_provider.ListProviders() {
+		if strings.EqualFold(meta.Type, providerType) {
+			return meta.Name
+		}
+	}
+	return providerType
 }
 
 func statusForDays(expired bool, daysLeft, maxTier int) string {

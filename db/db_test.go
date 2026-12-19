@@ -157,3 +157,33 @@ func TestSyncOwnershipRenewalAndSyncRunAudit(t *testing.T) {
 		t.Fatalf("changes=%v err=%v", changes, err)
 	}
 }
+
+func TestUpdateDomainPlatform(t *testing.T) {
+	d, err := InitDB(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	defer d.Close()
+	dom, err := d.AddDomain("platform.example.com", "443", true, false, false, "", false, false, "")
+	if err != nil {
+		t.Fatalf("AddDomain: %v", err)
+	}
+	now := time.Now().UTC()
+	if err := d.UpdateDomainPlatform(dom.ID, "Cloudflare", "cname", "CNAME: cdn.cloudflare.net", false, &now); err != nil {
+		t.Fatalf("UpdateDomainPlatform: %v", err)
+	}
+	got, err := d.GetDomainByID(dom.ID)
+	if err != nil {
+		t.Fatalf("GetDomainByID: %v", err)
+	}
+	if got.PlatformName != "Cloudflare" || got.PlatformSource != "cname" || got.PlatformManual || got.PlatformDetectedAt == nil {
+		t.Fatalf("unexpected platform fields: %+v", got)
+	}
+	if err := d.UpdateDomainPlatform(dom.ID, "内网", "manual", "手动指定", true, &now); err != nil {
+		t.Fatalf("UpdateDomainPlatform manual: %v", err)
+	}
+	got, _ = d.GetDomainByID(dom.ID)
+	if got.PlatformName != "内网" || !got.PlatformManual || got.PlatformSource != "manual" {
+		t.Fatalf("manual platform not stored: %+v", got)
+	}
+}

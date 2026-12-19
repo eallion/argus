@@ -998,6 +998,20 @@ func (s *Server) handleGetDomains(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) applyDomainPlatformOverride(id int64, name string, manual, wasManual bool) {
+	name = strings.TrimSpace(name)
+	if manual {
+		now := time.Now().UTC()
+		_ = s.db.UpdateDomainPlatform(id, name, "manual", "手动指定", true, &now)
+		return
+	}
+	// Only clear when the user explicitly unlocks a previously manual target.
+	// Other edits leave the auto-detected platform untouched.
+	if wasManual {
+		_ = s.db.UpdateDomainPlatform(id, "", "", "", false, nil)
+	}
+}
+
 func (s *Server) handleAddDomain(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Host           string `json:"host"`
@@ -1009,6 +1023,8 @@ func (s *Server) handleAddDomain(w http.ResponseWriter, r *http.Request) {
 		IsPinned       bool   `json:"is_pinned"`
 		NotifyDisabled bool   `json:"notify_disabled"`
 		CronSpec       string `json:"cron_spec"`
+		PlatformName   string `json:"platform_name"`
+		PlatformManual bool   `json:"platform_manual"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		jsonError(w, http.StatusBadRequest, "请求参数格式错误")
@@ -1035,6 +1051,10 @@ func (s *Server) handleAddDomain(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 允许同时关闭 SSL 与域名检查，用于仅记录 SMTP/DDNS 等非网站目标。
+	if req.PlatformManual && strings.TrimSpace(req.PlatformName) == "" {
+		jsonError(w, http.StatusBadRequest, "手动指定平台时平台名称不能为空")
+		return
+	}
 	req.CronSpec = strings.TrimSpace(req.CronSpec)
 	if req.CronSpec != "" {
 		if err := schedule.ValidateSpec(req.CronSpec); err != nil {
@@ -1049,6 +1069,10 @@ func (s *Server) handleAddDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.applyDomainPlatformOverride(dom.ID, req.PlatformName, req.PlatformManual, false)
+	if refreshed, rerr := s.db.GetDomainByID(dom.ID); rerr == nil && refreshed != nil {
+		dom = refreshed
+	}
 	s.configChanged()
 	go func(d *db.Domain) {
 		if s.checkSingle != nil {
@@ -1083,12 +1107,18 @@ func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
 		IsPinned       *bool   `json:"is_pinned"`
 		NotifyDisabled *bool   `json:"notify_disabled"`
 		CronSpec       *string `json:"cron_spec"`
+		PlatformName   string  `json:"platform_name"`
+		PlatformManual bool    `json:"platform_manual"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		jsonError(w, http.StatusBadRequest, "请求参数格式错误")
 		return
 	}
 
+	if req.PlatformManual && strings.TrimSpace(req.PlatformName) == "" {
+		jsonError(w, http.StatusBadRequest, "手动指定平台时平台名称不能为空")
+		return
+	}
 	req.Host = strings.TrimSpace(req.Host)
 	if req.Host == "" {
 		jsonError(w, http.StatusBadRequest, "域名不能为空")
@@ -1139,6 +1169,7 @@ func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusInternalServerError, "更新域名失败: "+err.Error())
 		return
 	}
+	s.applyDomainPlatformOverride(id, req.PlatformName, req.PlatformManual, currentDom.PlatformManual)
 
 	dom, err := s.db.GetDomainByID(id)
 	if err != nil {

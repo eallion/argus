@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -94,5 +95,79 @@ func TestAddDomainAllowsNoCheck(t *testing.T) {
 	}
 	if dom.CheckSSL || dom.CheckDomain {
 		t.Fatalf("no-check domain should have both checks disabled: %+v", dom)
+	}
+}
+
+func TestUpdateDomainManualPlatform(t *testing.T) {
+	database, err := db.InitDB(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	defer database.Close()
+	dom, err := database.AddDomain("manual-platform.example.com", "443", true, false, false, "", false, false, "")
+	if err != nil {
+		t.Fatalf("AddDomain: %v", err)
+	}
+	s := &Server{db: database}
+	body := `{"host":"manual-platform.example.com","port":"443","check_ssl":true,"check_domain":false,"platform_manual":true,"platform_name":"内网"}`
+	req := httptest.NewRequest("PUT", "/api/domains/"+strconv.FormatInt(dom.ID, 10), strings.NewReader(body))
+	req.SetPathValue("id", strconv.FormatInt(dom.ID, 10))
+	rec := httptest.NewRecorder()
+	s.handleUpdateDomain(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	got, _ := database.GetDomainByID(dom.ID)
+	if got.PlatformName != "内网" || !got.PlatformManual || got.PlatformSource != "manual" {
+		t.Fatalf("manual platform not saved: %+v", got)
+	}
+}
+
+func TestUpdateDomainPlatformLockLifecycle(t *testing.T) {
+	database, err := db.InitDB(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	defer database.Close()
+	dom, err := database.AddDomain("lock-platform.example.com", "443", true, false, false, "", false, false, "")
+	if err != nil {
+		t.Fatalf("AddDomain: %v", err)
+	}
+	now := time.Now().UTC()
+	if err := database.UpdateDomainPlatform(dom.ID, "Cloudflare", "cname", "CNAME: cdn.cloudflare.net", false, &now); err != nil {
+		t.Fatalf("seed platform: %v", err)
+	}
+
+	s := &Server{db: database}
+	update := func(body string) {
+		t.Helper()
+		req := httptest.NewRequest("PUT", "/api/domains/"+strconv.FormatInt(dom.ID, 10), strings.NewReader(body))
+		req.SetPathValue("id", strconv.FormatInt(dom.ID, 10))
+		rec := httptest.NewRecorder()
+		s.handleUpdateDomain(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	// Editing a target without touching the platform fields must keep auto detection.
+	update(`{"host":"lock-platform.example.com","port":"8443","check_ssl":true,"check_domain":false,"platform_manual":false,"platform_name":""}`)
+	got, _ := database.GetDomainByID(dom.ID)
+	if got.PlatformName != "Cloudflare" || got.PlatformManual {
+		t.Fatalf("auto platform should be preserved, got %+v", got)
+	}
+
+	// Locking stores the manual value.
+	update(`{"host":"lock-platform.example.com","port":"8443","check_ssl":true,"check_domain":false,"platform_manual":true,"platform_name":"内网"}`)
+	got, _ = database.GetDomainByID(dom.ID)
+	if got.PlatformName != "内网" || !got.PlatformManual || got.PlatformSource != "manual" {
+		t.Fatalf("manual lock not saved: %+v", got)
+	}
+
+	// Unlocking clears the lock so the next inspection can re-detect.
+	update(`{"host":"lock-platform.example.com","port":"8443","check_ssl":true,"check_domain":false,"platform_manual":false,"platform_name":""}`)
+	got, _ = database.GetDomainByID(dom.ID)
+	if got.PlatformName != "" || got.PlatformManual || got.PlatformDetectedAt != nil {
+		t.Fatalf("unlock should clear platform, got %+v", got)
 	}
 }

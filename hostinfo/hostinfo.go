@@ -1,0 +1,305 @@
+package hostinfo
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"strings"
+	"time"
+
+	"argus/checker"
+)
+
+// Result describes the detected hosting platform or DNS provider brand.
+type Result struct {
+	Name   string
+	Source string // cname, asn, dns_provider, ns, private, other
+	Detail string
+}
+
+var cnameBrands = []struct {
+	suffix string
+	name   string
+}{
+	{".eo.dnse0.com", "腾讯云 EdgeOne"},
+	{".eo.dnse1.com", "腾讯云 EdgeOne"},
+	{".eo.dnse2.com", "腾讯云 EdgeOne"},
+	{".eo.dnse3.com", "腾讯云 EdgeOne"},
+	{".eo.dnse4.com", "腾讯云 EdgeOne"},
+	{".eo.dnse5.com", "腾讯云 EdgeOne"},
+	{".edgeonedy1.com", "腾讯云 EdgeOne"},
+	{".edgeone", "腾讯云 EdgeOne"},
+	{".dogecloud", "多吉云 DogeCloud"},
+	{".dogecdn", "多吉云 DogeCloud"},
+	{".cloudfront.net", "AWS CloudFront"},
+	{".cloudflare.net", "Cloudflare"},
+	{".vercel-dns.com", "Vercel"},
+	{".netlify.app", "Netlify"},
+	{".github.io", "GitHub Pages"},
+	{".kunlun", "阿里云 CDN"},
+	{".alikunlun", "阿里云 CDN"},
+	{".cdngslb", "阿里云 CDN"},
+	{".cdn.dnsv1.com", "腾讯云 CDN"},
+	{".dnsv1.com", "腾讯云 CDN"},
+	{".cdnhwc", "华为云 CDN"},
+	{".huaweicloud", "华为云 CDN"},
+	{".volccdn", "火山引擎 CDN"},
+	{".bytecdntp", "火山引擎 CDN"},
+	{".azureedge.net", "Azure CDN"},
+}
+
+var nsBrands = []struct {
+	suffix string
+	name   string
+}{
+	{".ns.cloudflare.com", "Cloudflare"},
+	{".dnspod.net", "腾讯云 DNSPod"},
+	{".dnspod.com", "腾讯云 DNSPod"},
+	{".hichina.com", "阿里云 DNS"},
+	{".alidns.com", "阿里云 DNS"},
+	{".huaweicloud-dns.com", "华为云 DNS"},
+	{".huaweicloud-dns.net", "华为云 DNS"},
+	{".awsdns", "AWS Route 53"},
+	{".domaincontrol.com", "GoDaddy"},
+	{".digitalocean.com", "DigitalOcean"},
+	{".vultr.com", "Vultr"},
+	{".gandi.net", "Gandi"},
+	{".nsone.net", "NS1"},
+	{".dnsimple.com", "DNSimple"},
+	{".dnsmadeeasy.com", "DNS Made Easy"},
+	{".linode.com", "Linode"},
+	{".name.com", "Name.com"},
+	{".azure-dns.com", "Azure DNS"},
+	{".azure-dns.net", "Azure DNS"},
+}
+
+var asnBrands = map[string]string{
+	"13335":  "Cloudflare",
+	"209242": "Cloudflare",
+	"16509":  "AWS",
+	"14618":  "AWS",
+	"8075":   "Azure",
+	"15169":  "Google Cloud",
+	"37963":  "阿里云",
+	"45102":  "阿里云",
+	"45090":  "腾讯云",
+	"55990":  "华为云",
+	"20940":  "Akamai",
+	"16625":  "Akamai",
+	"54113":  "Fastly",
+}
+
+// Detect identifies hosting/CDN or DNS provider brand for a monitored host.
+func Detect(ctx context.Context, host, port, dnsProviderName string) Result {
+	host = strings.TrimRight(strings.ToLower(strings.TrimSpace(host)), ".")
+	if host == "" {
+		return Result{Name: "其他", Source: "other", Detail: "空主机"}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	lctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+
+	cnames := lookupCNAMEChain(lctx, host)
+	for _, cname := range cnames {
+		if brand := matchSuffix(cname, cnameBrands); brand != "" {
+			return Result{Name: brand, Source: "cname", Detail: "CNAME: " + strings.Join(cnames, " → ")}
+		}
+	}
+
+	ips := lookupIPs(lctx, host)
+	var public []net.IP
+	private := 0
+	for _, ip := range ips {
+		if isPrivateIP(ip) {
+			private++
+			continue
+		}
+		public = append(public, ip)
+	}
+	if len(public) == 0 && len(ips) > 0 {
+		return Result{Name: "内网", Source: "private", Detail: "IP: " + joinIPs(ips)}
+	}
+	if len(public) > 0 {
+		for i, ip := range public {
+			if i >= 3 {
+				break
+			}
+			asn, org, err := lookupASN(lctx, ip)
+			if err != nil {
+				continue
+			}
+			if brand := asnBrands[asn]; brand != "" {
+				return Result{Name: brand, Source: "asn", Detail: fmt.Sprintf("AS%s %s", asn, org)}
+			}
+			if brand := orgBrand(org); brand != "" {
+				return Result{Name: brand, Source: "asn", Detail: fmt.Sprintf("AS%s %s", asn, org)}
+			}
+			if asn != "" {
+				return Result{Name: "其他", Source: "asn", Detail: fmt.Sprintf("AS%s %s", asn, org)}
+			}
+		}
+	}
+
+	if strings.TrimSpace(dnsProviderName) != "" {
+		return Result{Name: strings.TrimSpace(dnsProviderName), Source: "dns_provider", Detail: "来自 DNS 同步配置"}
+	}
+	apex := apexDomain(host)
+	if ns, err := net.DefaultResolver.LookupNS(lctx, apex); err == nil && len(ns) > 0 {
+		names := make([]string, 0, len(ns))
+		for _, n := range ns {
+			names = append(names, strings.TrimRight(strings.ToLower(n.Host), "."))
+		}
+		for _, name := range names {
+			if brand := matchSuffix("."+name, nsBrands); brand != "" {
+				return Result{Name: brand, Source: "ns", Detail: "NS: " + strings.Join(names, ", ")}
+			}
+		}
+		return Result{Name: "其他", Source: "ns", Detail: "NS: " + strings.Join(names, ", ")}
+	}
+
+	if len(ips) > 0 {
+		return Result{Name: "其他", Source: "other", Detail: "IP: " + joinIPs(ips)}
+	}
+	return Result{Name: "其他", Source: "other", Detail: "无法解析 IP/NS"}
+}
+
+func lookupCNAMEChain(ctx context.Context, host string) []string {
+	if net.ParseIP(host) != nil {
+		return nil
+	}
+	var chain []string
+	current := host
+	for i := 0; i < 6; i++ {
+		cname, err := net.DefaultResolver.LookupCNAME(ctx, current)
+		if err != nil {
+			break
+		}
+		cname = strings.TrimRight(strings.ToLower(strings.TrimSpace(cname)), ".")
+		if cname == "" || cname == current {
+			break
+		}
+		chain = append(chain, cname)
+		current = cname
+	}
+	return chain
+}
+
+func lookupIPs(ctx context.Context, host string) []net.IP {
+	if ip := net.ParseIP(host); ip != nil {
+		return []net.IP{ip}
+	}
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(addrs))
+	out := make([]net.IP, 0, len(addrs))
+	for _, addr := range addrs {
+		key := addr.IP.String()
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, addr.IP)
+	}
+	return out
+}
+
+func lookupASN(ctx context.Context, ip net.IP) (string, string, error) {
+	query := asnQueryName(ip)
+	if query == "" {
+		return "", "", fmt.Errorf("unsupported ip")
+	}
+	txt, err := net.DefaultResolver.LookupTXT(ctx, query)
+	if err != nil || len(txt) == 0 {
+		return "", "", fmt.Errorf("asn lookup failed")
+	}
+	fields := strings.Split(txt[0], "|")
+	asn := strings.TrimSpace(fields[0])
+	if asn == "" {
+		return "", "", fmt.Errorf("empty asn")
+	}
+	// Multiple origin ASNs can be space separated; use the first.
+	if idx := strings.IndexAny(asn, " \t"); idx > 0 {
+		asn = asn[:idx]
+	}
+	org := ""
+	if orgTXT, err := net.DefaultResolver.LookupTXT(ctx, "AS"+asn+".asn.cymru.com"); err == nil && len(orgTXT) > 0 {
+		orgFields := strings.Split(orgTXT[0], "|")
+		if len(orgFields) >= 5 {
+			org = strings.TrimSpace(orgFields[len(orgFields)-1])
+		}
+	}
+	return asn, org, nil
+}
+
+func asnQueryName(ip net.IP) string {
+	if v4 := ip.To4(); v4 != nil {
+		return fmt.Sprintf("%d.%d.%d.%d.origin.asn.cymru.com", v4[3], v4[2], v4[1], v4[0])
+	}
+	v6 := ip.To16()
+	if v6 == nil {
+		return ""
+	}
+	var parts []string
+	for i := len(v6) - 1; i >= 0; i-- {
+		parts = append(parts, fmt.Sprintf("%x", v6[i]&0x0f), fmt.Sprintf("%x", v6[i]>>4))
+	}
+	return strings.Join(parts, ".") + ".origin6.asn.cymru.com"
+}
+
+func isPrivateIP(ip net.IP) bool {
+	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified()
+}
+
+func matchSuffix(value string, rules []struct{ suffix, name string }) string {
+	value = "." + strings.TrimPrefix(strings.ToLower(value), ".")
+	for _, r := range rules {
+		if strings.HasSuffix(value, r.suffix) {
+			return r.name
+		}
+	}
+	return ""
+}
+
+func orgBrand(org string) string {
+	lower := strings.ToLower(org)
+	switch {
+	case strings.Contains(lower, "cloudflare"):
+		return "Cloudflare"
+	case strings.Contains(lower, "amazon") || strings.Contains(lower, "aws"):
+		return "AWS"
+	case strings.Contains(lower, "microsoft") || strings.Contains(lower, "azure"):
+		return "Azure"
+	case strings.Contains(lower, "google"):
+		return "Google Cloud"
+	case strings.Contains(lower, "alibaba") || strings.Contains(lower, "aliyun"):
+		return "阿里云"
+	case strings.Contains(lower, "tencent"):
+		return "腾讯云"
+	case strings.Contains(lower, "huawei"):
+		return "华为云"
+	case strings.Contains(lower, "fastly"):
+		return "Fastly"
+	case strings.Contains(lower, "akamai"):
+		return "Akamai"
+	}
+	return ""
+}
+
+func apexDomain(host string) string {
+	if apex := checker.GetApexDomain(host); apex != "" {
+		return strings.ToLower(apex)
+	}
+	return host
+}
+
+func joinIPs(ips []net.IP) string {
+	out := make([]string, 0, len(ips))
+	for _, ip := range ips {
+		out = append(out, ip.String())
+	}
+	return strings.Join(out, ", ")
+}

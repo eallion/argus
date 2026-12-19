@@ -206,6 +206,25 @@ function badgeVariant(tone: BadgeTone): BadgeVariant {
   return tone as BadgeVariant;
 }
 
+function platformSourceLabel(source?: string): string {
+  switch (source) {
+    case "manual":
+      return "手动指定";
+    case "cname":
+      return "CNAME 识别";
+    case "asn":
+      return "IP ASN 识别";
+    case "dns_provider":
+      return "DNS 同步凭据";
+    case "ns":
+      return "NS 解析厂商";
+    case "private":
+      return "内网地址";
+    default:
+      return "自动识别";
+  }
+}
+
 function SharedCertBadge({
   bucket,
   fp,
@@ -1100,6 +1119,16 @@ export function Dashboard(props: DashboardProps) {
                               <Globe size={14} />
                               <span>{g.apex}</span>
                             </button>
+                            {g.targets.find((t) => t.host.toLowerCase() === g.apex)?.platform_name && (() => {
+                              const t = g.targets.find((x) => x.host.toLowerCase() === g.apex)!;
+                              return (
+                                <span title={`${platformSourceLabel(t.platform_source)}${t.platform_detail ? ` · ${t.platform_detail}` : ""}`}>
+                                  <Badge variant={t.platform_source === "manual" ? "info" : t.platform_source === "private" ? "warning" : "neutral"}>
+                                    {t.platform_name}
+                                  </Badge>
+                                </span>
+                              );
+                            })()}
                             {syncConf?.cron_spec && (
                               <Badge variant="purple">
                                 计划: {syncConf.cron_spec}
@@ -1231,9 +1260,6 @@ export function Dashboard(props: DashboardProps) {
                         if (!bucket && nBucket) bucket = nBucket;
                       }
                     }
-                    const domApex = (
-                      getApexDomain(dom.host) || dom.host
-                    ).toLowerCase();
                     const targetUrl = `https://${dom.host}${
                       dom.port && dom.port !== "443" ? ":" + dom.port : ""
                     }`;
@@ -1291,16 +1317,13 @@ export function Dashboard(props: DashboardProps) {
                             {dom.port && dom.port !== "443" && (
                               <Badge variant="neutral">:{dom.port}</Badge>
                             )}
-                            {viewMode === "all" &&
-                              dom.host.toLowerCase() !== domApex && (
-                                <button
-                                  type="button"
-                                  onClick={() => navigateToSubdomains(domApex)}
-                                  title={`点击跳入主域名 ${domApex} 并显示其全部目标`}
-                                >
-                                  <Badge variant="purple">{domApex}</Badge>
-                                </button>
-                              )}
+                            {dom.platform_name && (
+                              <span title={`${platformSourceLabel(dom.platform_source)}${dom.platform_detail ? ` · ${dom.platform_detail}` : ""}`}>
+                                <Badge variant={dom.platform_source === "manual" ? "info" : dom.platform_source === "private" ? "warning" : "neutral"}>
+                                  {dom.platform_name}
+                                </Badge>
+                              </span>
+                            )}
                             {dom.check_ssl !== false && dom.multi_host && (
                               <Badge variant="purple">
                                 多主机

@@ -907,8 +907,9 @@ export function Dashboard(props: DashboardProps) {
         <section className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <Tabs
+              className="argus-tabs-h9"
               variant="segmented"
-              size="sm"
+              size="base"
               value={viewMode === "all" ? "all" : "groups"}
               onValueChange={handleViewModeChange}
               tabs={[
@@ -932,8 +933,9 @@ export function Dashboard(props: DashboardProps) {
             </div>
           </div>
           <Tabs
+            className="argus-tabs-h9"
             variant="segmented"
-            size="sm"
+            size="base"
             value={activeFilter}
             onValueChange={(v) => changeFilter((v || "all") as FilterName)}
             tabs={[
@@ -1065,7 +1067,7 @@ export function Dashboard(props: DashboardProps) {
                               type="button"
                               onClick={() => navigateToSubdomains(g.apex)}
                               title="点击进入二级页面查看子域名列表"
-                              className="inline-flex items-center gap-1.5 font-mono text-sm font-semibold text-kumo-link hover:underline"
+                              className="inline-flex items-center gap-1.5 font-mono text-base font-semibold text-kumo-link hover:underline"
                             >
                               <Globe size={14} />
                               <span>{g.apex}</span>
@@ -1138,11 +1140,11 @@ export function Dashboard(props: DashboardProps) {
                           </span>
                         </Table.Cell>
                         <Table.Cell className="text-right">
-                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          <div className="flex flex-wrap items-center justify-end gap-2">
                             <Button
                               variant="secondary"
-                              size="xs"
-                              icon={<Key size={12} />}
+                              size="sm"
+                              icon={<Key size={14} />}
                               onClick={() => onOpenDomainApi(g.apex)}
                               title={
                                 syncConf && !syncConf.is_disabled
@@ -1154,8 +1156,8 @@ export function Dashboard(props: DashboardProps) {
                             </Button>
                             <Button
                               variant="primary"
-                              size="xs"
-                              icon={<CaretRight size={12} />}
+                              size="sm"
+                              icon={<CaretRight size={14} />}
                               onClick={() => navigateToSubdomains(g.apex)}
                               title="查看该主域名下的所有子域名监控"
                             >
@@ -1163,8 +1165,8 @@ export function Dashboard(props: DashboardProps) {
                             </Button>
                             <Button
                               variant="secondary"
-                              size="xs"
-                              icon={<ArrowsClockwise size={12} />}
+                              size="sm"
+                              icon={<ArrowsClockwise size={14} />}
                               loading={checkingApex === g.apex}
                               onClick={() => void handleCheckApex(g.apex)}
                               title="一键重检该主域名下全部子域名"
@@ -1254,7 +1256,7 @@ export function Dashboard(props: DashboardProps) {
                               target="_blank"
                               rel="noopener noreferrer"
                               title={dom.host}
-                              className="font-mono text-sm font-medium text-kumo-link hover:underline"
+                              className="font-mono text-base font-medium text-kumo-link hover:underline"
                             >
                               {dom.host}
                             </a>
@@ -1499,11 +1501,11 @@ export function Dashboard(props: DashboardProps) {
                           </span>
                         </Table.Cell>
                         <Table.Cell className="text-right">
-                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          <div className="flex flex-wrap items-center justify-end gap-2">
                             <Button
                               variant="secondary"
-                              size="xs"
-                              icon={<ArrowsClockwise size={12} />}
+                              size="sm"
+                              icon={<ArrowsClockwise size={14} />}
                               loading={checkingId === dom.id}
                               onClick={() => void handleCheckDomain(dom)}
                               title="即刻单次重检"
@@ -1512,8 +1514,8 @@ export function Dashboard(props: DashboardProps) {
                             </Button>
                             <Button
                               variant="secondary"
-                              size="xs"
-                              icon={<PencilSimple size={12} />}
+                              size="sm"
+                              icon={<PencilSimple size={14} />}
                               onClick={() => onEditDomain(dom)}
                               title="编辑目标"
                             >
@@ -1521,8 +1523,8 @@ export function Dashboard(props: DashboardProps) {
                             </Button>
                             <Button
                               variant="destructive"
-                              size="xs"
-                              icon={<Trash size={12} />}
+                              size="sm"
+                              icon={<Trash size={14} />}
                               onClick={() => onDeleteDomain(dom)}
                               title="删除目标"
                             >

@@ -23,3 +23,11 @@
 .argus-row-flash {
   animation: argus-row-flash 1.8s ease-out;
 }
+
+/* Segmented tabs in the domain toolbar match the adjacent search input height. */
+.argus-tabs-h9,
+.argus-tabs-h9 [data-kumo-part="track"],
+.argus-tabs-h9 .kumo-tabs-list,
+.argus-tabs-h9 [data-kumo-part="indicator"] {
+  height: 2.25rem;
+}

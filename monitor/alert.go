@@ -12,6 +12,7 @@ import (
 
 	"argus/checker"
 	"argus/db"
+	"argus/hostinfo"
 	"argus/notifier"
 	"argus/renewal"
 )
@@ -310,7 +311,13 @@ func (s *Service) inMaintenanceWindow(now time.Time) bool {
 	return !now.Before(start) && now.Before(end)
 }
 
-func (s *Service) processDomainAlert(updated *db.Domain) {
+func (s *Service) processDomainAlert(ctx context.Context, updated *db.Domain) {
+	// Targets that only resolve to private addresses are not actionable for external
+	// notifications; skip them entirely without changing alert state.
+	if updated != nil && (updated.PlatformSource == "private" || hostinfo.IsPrivateHost(ctx, updated.Host)) {
+		log.Printf("[Argus] 目标 %s 解析为内网地址，跳过告警通知", updated.Host)
+		return
+	}
 	ruleMode := s.db.GetSetting("alert_rule_mode", "tier_once")
 	tiers := parseAlertThresholds(s.db.GetSetting("alert_thresholds", "30,15,10,7,5,3,1"))
 	now := time.Now().UTC()
@@ -420,7 +427,7 @@ func (s *Service) CheckAndAlert(ctx context.Context, d *db.Domain) (*db.Domain, 
 		return nil, err
 	}
 	if updated != nil && !updated.SyncPendingDelete {
-		s.processDomainAlert(updated)
+		s.processDomainAlert(ctx, updated)
 	}
 	return updated, nil
 }
@@ -440,8 +447,19 @@ func (s *Service) FlushAggregated() (int, error) {
 		return 0, nil
 	}
 	hosts := make([]string, 0, len(items))
+	valid := make([]db.PendingAlert, 0, len(items))
 	for _, item := range items {
 		hosts = append(hosts, item.Host)
+		if hostinfo.IsPrivateHost(context.Background(), item.Host) {
+			log.Printf("[Argus] 待合并告警 %s 解析为内网地址，已跳过", item.Host)
+			continue
+		}
+		valid = append(valid, item)
+	}
+	items = valid
+	if len(items) == 0 {
+		_ = s.db.DeletePendingAlerts(hosts)
+		return 0, nil
 	}
 
 	// Group alerts that share a certificate fingerprint.

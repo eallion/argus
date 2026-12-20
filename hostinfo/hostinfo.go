@@ -176,6 +176,30 @@ func Detect(ctx context.Context, host, port, dnsProviderName string) Result {
 	return Result{Name: "其他", Source: "other", Detail: "无法解析 IP/NS"}
 }
 
+// IsPrivateHost reports whether every resolved address of the host is a private address.
+// It is used to suppress notifications for targets that only resolve inside the LAN.
+func IsPrivateHost(ctx context.Context, host string) bool {
+	host = strings.TrimRight(strings.ToLower(strings.TrimSpace(host)), ".")
+	if host == "" {
+		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	lctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	ips := lookupIPs(lctx, host)
+	if len(ips) == 0 {
+		return false
+	}
+	for _, ip := range ips {
+		if !isPrivateIP(ip) {
+			return false
+		}
+	}
+	return true
+}
+
 // DetectNS resolves NS records for the host's apex domain and returns the DNS provider brand.
 func DetectNS(ctx context.Context, host string) Result {
 	host = strings.TrimRight(strings.ToLower(strings.TrimSpace(host)), ".")

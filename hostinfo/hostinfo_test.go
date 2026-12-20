@@ -1,6 +1,7 @@
 package hostinfo
 
 import (
+	"context"
 	"net"
 	"testing"
 )
@@ -67,6 +68,23 @@ func TestMatchNSBrand(t *testing.T) {
 	for _, c := range cases {
 		if got := matchNSBrand(c.host); got != c.want {
 			t.Errorf("matchNSBrand(%q)=%q want %q", c.host, got, c.want)
+		}
+	}
+}
+
+func TestIsPrivateHost(t *testing.T) {
+	cases := []struct {
+		host string
+		want bool
+	}{
+		{"192.168.1.10", true},
+		{"100.64.0.1", true},
+		{"1.1.1.1", false},
+		{"", false},
+	}
+	for _, c := range cases {
+		if got := IsPrivateHost(context.Background(), c.host); got != c.want {
+			t.Errorf("IsPrivateHost(%q)=%v want %v", c.host, got, c.want)
 		}
 	}
 }

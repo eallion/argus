@@ -65,7 +65,7 @@ func TestAutoRenewalDelayedFailureAlert(t *testing.T) {
 	}
 	updated, _ := database.GetDomainByID(dom.ID)
 	svc := NewService(database, "test", func(string) *notifier.Notifier { return nil }, nil)
-	svc.processDomainAlert(updated)
+	svc.processDomainAlert(context.Background(), updated)
 	_, total, _, err := database.GetNotifications(50, 0, false)
 	if err != nil {
 		t.Fatalf("notifications: %v", err)
@@ -115,5 +115,27 @@ func TestRenewalPlatformHint(t *testing.T) {
 		if got := renewalPlatformHint(c.name); got != c.want {
 			t.Errorf("renewalPlatformHint(%q)=%q want %q", c.name, got, c.want)
 		}
+	}
+}
+
+func TestPrivateHostDomainDoesNotAlert(t *testing.T) {
+	database, err := db.InitDB(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	defer database.Close()
+	dom, err := database.AddDomain("192.168.1.10", "443", true, false, false, "", false, false, "")
+	if err != nil {
+		t.Fatalf("AddDomain: %v", err)
+	}
+	if err := database.UpdateDomainCheckResultWithCert(dom.ID, 0, nil, "", "error", "dial tcp 192.168.1.10:443: i/o timeout", "", "", "", false, nil, "", "", "", 0, nil, "skipped", ""); err != nil {
+		t.Fatalf("seed result: %v", err)
+	}
+	updated, _ := database.GetDomainByID(dom.ID)
+	svc := NewService(database, "test", func(string) *notifier.Notifier { return nil }, nil)
+	svc.processDomainAlert(context.Background(), updated)
+	_, total, _, err := database.GetNotifications(50, 0, false)
+	if err != nil || total != 0 {
+		t.Fatalf("private host must not alert, total=%d err=%v", total, err)
 	}
 }

@@ -54,6 +54,13 @@ interface ImportModalProps {
   onReloadDomains: () => Promise<void> | void;
   onReloadDNS: () => Promise<void> | void;
   onReloadSettings: () => Promise<void> | void;
+  requestConfirm: (options: {
+    title?: string;
+    message: string;
+    okText?: string;
+    cancelText?: string;
+    danger?: boolean;
+  }) => Promise<boolean>;
 }
 
 const RDAP_OPTIONS = {
@@ -82,6 +89,7 @@ export function ImportModal({
   onReloadDomains,
   onReloadDNS,
   onReloadSettings,
+  requestConfirm,
 }: ImportModalProps) {
   const [tab, setTab] = useState<ImportTab>(initialTab);
 
@@ -138,6 +146,7 @@ export function ImportModal({
           onClose={onClose}
           onReloadDomains={onReloadDomains}
           onReloadSettings={onReloadSettings}
+          requestConfirm={requestConfirm}
         />
       )}
     </Modal>
@@ -909,10 +918,18 @@ function RestorePanel({
   onClose,
   onReloadDomains,
   onReloadSettings,
+  requestConfirm,
 }: {
   onClose: () => void;
   onReloadDomains: () => Promise<void> | void;
   onReloadSettings: () => Promise<void> | void;
+  requestConfirm: (options: {
+    title?: string;
+    message: string;
+    okText?: string;
+    cancelText?: string;
+    danger?: boolean;
+  }) => Promise<boolean>;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [restoreDomains, setRestoreDomains] = useState(true);
@@ -930,6 +947,15 @@ function RestorePanel({
       toast("请至少勾选一项要恢复的内容（域名或配置）", "error");
       return;
     }
+    const ok = await requestConfirm({
+      title: "执行数据恢复",
+      message: restoreSettings
+        ? "确定要执行数据恢复吗？勾选的系统设置与通知渠道将被备份文件覆盖，且不可撤销。"
+        : "确定要执行数据恢复吗？将按备份文件恢复监控域名，已存在的域名会被跳过。",
+      okText: "确认恢复",
+      danger: true,
+    });
+    if (!ok) return;
     setRestoring(true);
     try {
       const text = await file.text();

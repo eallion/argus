@@ -54,6 +54,9 @@ var nsBrands = []struct {
 }{
 	{".ns.cloudflare.com", "Cloudflare"},
 	{".cloudflare.com", "Cloudflare"},
+	{".qeodns.com", "腾讯云 EdgeOne"},
+	{".edgeone.ai", "腾讯云 EdgeOne"},
+	{".ns.atrustdns.com", "阿里云 ESA"},
 	{".dnspod.net", "腾讯云 DNSPod"},
 	{".dnspod.com", "腾讯云 DNSPod"},
 	{".dnsv1.com", "腾讯云 DNSPod"},

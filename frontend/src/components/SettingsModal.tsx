@@ -992,7 +992,11 @@ export function SettingsModal(props: SettingsModalProps) {
                 )}
               </SectionCard>
 
-              <ChannelsPanel channels={channels} onChange={setChannels} />
+              <ChannelsPanel
+                channels={channels}
+                onChange={setChannels}
+                requestConfirm={requestConfirm}
+              />
 
               <SectionCard
                 title={

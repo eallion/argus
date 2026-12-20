@@ -97,6 +97,13 @@ export function NotificationCenter({
   };
 
   const handleDelete = async (id: number) => {
+    const ok = await requestConfirm({
+      title: "删除通知",
+      message: "确定要删除这条通知记录吗？删除后不可恢复。",
+      okText: "删除",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       const res = await notificationsApi.remove(id);
       toast("已删除该条通知", "success");

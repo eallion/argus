@@ -29,6 +29,13 @@ import { toast } from "../toast";
 interface ChannelsPanelProps {
   channels: string[];
   onChange: (next: string[]) => void;
+  requestConfirm: (options: {
+    title?: string;
+    message: string;
+    okText?: string;
+    cancelText?: string;
+    danger?: boolean;
+  }) => Promise<boolean>;
 }
 
 const CHANNEL_TYPE_ITEMS = Object.fromEntries(
@@ -76,7 +83,11 @@ function clearSensitiveFields(form: ChannelFormState): ChannelFormState {
   return next;
 }
 
-export function ChannelsPanel({ channels, onChange }: ChannelsPanelProps) {
+export function ChannelsPanel({
+  channels,
+  onChange,
+  requestConfirm,
+}: ChannelsPanelProps) {
   const [form, setForm] = useState<ChannelFormState>(() => emptyChannelForm());
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [testingIndex, setTestingIndex] = useState<number | null>(null);
@@ -118,7 +129,14 @@ export function ChannelsPanel({ channels, onChange }: ChannelsPanelProps) {
     setEditingIndex(index);
   };
 
-  const handleRemove = (index: number) => {
+  const handleRemove = async (index: number) => {
+    const ok = await requestConfirm({
+      title: "删除通知渠道",
+      message: "确定要删除此通知渠道吗？保存设置后生效。",
+      okText: "删除",
+      danger: true,
+    });
+    if (!ok) return;
     const next = channels.filter((_, i) => i !== index);
     if (editingIndex === index) {
       resetForm();
@@ -212,7 +230,7 @@ export function ChannelsPanel({ channels, onChange }: ChannelsPanelProps) {
                       variant="ghost"
                       size="xs"
                       icon={<Trash size={12} />}
-                      onClick={() => handleRemove(index)}
+                      onClick={() => void handleRemove(index)}
                       title="删除此渠道"
                       className="text-kumo-danger"
                     >

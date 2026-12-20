@@ -578,6 +578,7 @@ export default function App() {
         onReloadDomains={() => refreshDomains(false)}
         onReloadDNS={refreshDNS}
         onReloadSettings={refreshSettings}
+        requestConfirm={requestConfirm}
       />
 
       {settings && (

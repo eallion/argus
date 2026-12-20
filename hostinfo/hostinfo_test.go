@@ -63,6 +63,11 @@ func TestMatchNSBrand(t *testing.T) {
 		{"dns1.hichina.com", "阿里云 DNS"},
 		{"ns-123.awsdns-45.com", "AWS Route 53"},
 		{"ns1.eo.dnse0.com", "腾讯云 EdgeOne"},
+		{"ns1.qeodns.com", "腾讯云 EdgeOne"},
+		{"ns2.qeodns.com", "腾讯云 EdgeOne"},
+		{"ns1.edgeone.ai", "腾讯云 EdgeOne"},
+		{"kilimanjaro.ns.atrustdns.com", "阿里云 ESA"},
+		{"pacific.ns.atrustdns.com", "阿里云 ESA"},
 		{"ns1.unknown.example", ""},
 	}
 	for _, c := range cases {

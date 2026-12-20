@@ -210,3 +210,29 @@ func TestUpdateDomainNS(t *testing.T) {
 		t.Fatalf("unexpected ns fields: %+v", got)
 	}
 }
+
+func TestSaveDNSSyncConfigAdoptsOrphanDomains(t *testing.T) {
+	d, err := InitDB(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	defer d.Close()
+	dom, err := d.AddDomain("migrated.example.com", "443", true, false, false, "", false, false, "")
+	if err != nil {
+		t.Fatalf("AddDomain: %v", err)
+	}
+	if err := d.UpdateDomainSyncOwner(dom.ID, "dns_sync", 999); err != nil {
+		t.Fatalf("seed owner: %v", err)
+	}
+	conf := &DNSSyncConfig{Domain: "example.com", ProviderID: 0}
+	if err := d.SaveDNSSyncConfig(conf); err != nil {
+		t.Fatalf("SaveDNSSyncConfig: %v", err)
+	}
+	got, err := d.GetDomainByID(dom.ID)
+	if err != nil {
+		t.Fatalf("GetDomainByID: %v", err)
+	}
+	if got.SyncConfigID != conf.ID {
+		t.Fatalf("orphan domain not adopted: got %d want %d", got.SyncConfigID, conf.ID)
+	}
+}

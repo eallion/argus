@@ -156,21 +156,34 @@ func Detect(ctx context.Context, host, port, dnsProviderName string) Result {
 		}
 	}
 
+	apex := apexDomain(host)
+	nsNames := make([]string, 0, 4)
+	nsBrand := ""
+	if ns, err := net.DefaultResolver.LookupNS(lctx, apex); err == nil && len(ns) > 0 {
+		for _, n := range ns {
+			if n == nil {
+				continue
+			}
+			name := strings.TrimRight(strings.ToLower(strings.TrimSpace(n.Host)), ".")
+			if name == "" {
+				continue
+			}
+			nsNames = append(nsNames, name)
+			if nsBrand == "" {
+				nsBrand = matchNSBrand(name)
+			}
+		}
+	}
+	// The authoritative NS belongs to a single provider. Prefer it over the configured
+	// provider so migrations (e.g. Aliyun DNS -> EdgeOne) are reflected correctly.
+	if nsBrand != "" {
+		return Result{Name: nsBrand, Source: "ns", Detail: "NS: " + strings.Join(nsNames, ", ")}
+	}
 	if strings.TrimSpace(dnsProviderName) != "" {
 		return Result{Name: strings.TrimSpace(dnsProviderName), Source: "dns_provider", Detail: "来自 DNS 同步配置"}
 	}
-	apex := apexDomain(host)
-	if ns, err := net.DefaultResolver.LookupNS(lctx, apex); err == nil && len(ns) > 0 {
-		names := make([]string, 0, len(ns))
-		for _, n := range ns {
-			names = append(names, strings.TrimRight(strings.ToLower(n.Host), "."))
-		}
-		for _, name := range names {
-			if brand := matchSuffix("."+name, nsBrands); brand != "" {
-				return Result{Name: brand, Source: "ns", Detail: "NS: " + strings.Join(names, ", ")}
-			}
-		}
-		return Result{Name: "其他", Source: "ns", Detail: "NS: " + strings.Join(names, ", ")}
+	if len(nsNames) > 0 {
+		return Result{Name: "其他", Source: "ns", Detail: "NS: " + strings.Join(nsNames, ", ")}
 	}
 
 	if len(ips) > 0 {

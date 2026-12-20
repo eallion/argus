@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"argus/checker"
+
 	"golang.org/x/crypto/bcrypt"
 	_ "modernc.org/sqlite"
 )
@@ -1411,7 +1413,7 @@ func (d *DB) SaveDNSSyncConfig(c *DNSSyncConfig) error {
 		c.ID, _ = res.LastInsertId()
 		c.CreatedAt = now
 		c.UpdatedAt = now
-		return nil
+		return d.AdoptOrphanDNSDomains(normDom, c.ID)
 	}
 
 	_, err := d.db.Exec(`
@@ -1420,7 +1422,54 @@ func (d *DB) SaveDNSSyncConfig(c *DNSSyncConfig) error {
 		WHERE id = ?`,
 		c.ProviderID, normDom, c.ZoneID, string(bBytes), autoSyncInt, checkDomInt, c.DefaultPort, isDisabledInt, strings.TrimSpace(c.CronSpec), c.DeleteGraceHours, c.MaxDeletePercent, now, c.ID)
 	c.UpdatedAt = now
-	return err
+	if err != nil {
+		return err
+	}
+	return d.AdoptOrphanDNSDomains(normDom, c.ID)
+}
+
+// AdoptOrphanDNSDomains reassigns sync-owned targets whose previous sync config was
+// deleted. This avoids stale ownership when a domain is re-imported after migration.
+func (d *DB) AdoptOrphanDNSDomains(apex string, configID int64) error {
+	rows, err := d.db.Query(`SELECT id, host, sync_config_id FROM domains WHERE source = 'dns_sync'`)
+	if err != nil {
+		return err
+	}
+	type candidate struct {
+		id           int64
+		syncConfigID int64
+	}
+	var candidates []candidate
+	for rows.Next() {
+		var id, syncConfigID int64
+		var host string
+		if err := rows.Scan(&id, &host, &syncConfigID); err != nil {
+			rows.Close()
+			return err
+		}
+		if syncConfigID == configID || !strings.EqualFold(checker.GetApexDomain(host), apex) {
+			continue
+		}
+		candidates = append(candidates, candidate{id: id, syncConfigID: syncConfigID})
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	for _, c := range candidates {
+		var existing int64
+		err := d.db.QueryRow(`SELECT id FROM dns_sync_configs WHERE id = ?`, c.syncConfigID).Scan(&existing)
+		if err == sql.ErrNoRows {
+			if _, err := d.db.Exec(`UPDATE domains SET sync_config_id = ?, updated_at = ? WHERE id = ?`, configID, time.Now().UTC(), c.id); err != nil {
+				return err
+			}
+		} else if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (d *DB) SetApexCronSpec(domain, cronSpec string) error {

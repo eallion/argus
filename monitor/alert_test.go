@@ -99,6 +99,41 @@ func TestPendingDeleteDomainDoesNotAlert(t *testing.T) {
 	}
 }
 
+func TestRenewalHintForDomain(t *testing.T) {
+	cases := []struct {
+		name       string
+		platform   string
+		nsProvider string
+		want       string
+	}{
+		{"platform wins", "Cloudflare", "腾讯云 DNSPod", "cloudflare"},
+		{"ns fallback edgeone", "腾讯云 DNSPod", "腾讯云 EdgeOne", "edgeone"},
+		{"ns fallback esa", "其他", "阿里云 ESA", "aliyun_esa"},
+		{"none", "其他", "其他", ""},
+	}
+	for _, c := range cases {
+		dom := &db.Domain{PlatformName: c.platform, NSProvider: c.nsProvider}
+		if got := renewalHintForDomain(dom); got != c.want {
+			t.Errorf("%s: got %q want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestPrioritizeRenewalCreds(t *testing.T) {
+	creds := []renewal.Credential{
+		{ProviderType: "aliyun_esa", AuthKey: "a"},
+		{ProviderType: "cloudflare", AuthKey: "c"},
+		{ProviderType: "edgeone", AuthKey: "e"},
+	}
+	got := prioritizeRenewalCreds(creds, "edgeone")
+	if len(got) != 3 || got[0].ProviderType != "edgeone" {
+		t.Fatalf("expected edgeone first, got %+v", got)
+	}
+	if got := prioritizeRenewalCreds(creds, ""); len(got) != 3 || got[0].ProviderType != "aliyun_esa" {
+		t.Fatalf("empty hint should preserve order, got %+v", got)
+	}
+}
+
 func TestRenewalPlatformHint(t *testing.T) {
 	cases := []struct {
 		name string

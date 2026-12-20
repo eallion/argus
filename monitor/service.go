@@ -284,7 +284,7 @@ func (s *Service) detectRenewalIfNeeded(ctx context.Context, dom *db.Domain) {
 	if apex == "" {
 		apex = strings.ToLower(dom.Host)
 	}
-	hint := renewalPlatformHint(dom.PlatformName)
+	hint := renewalHintForDomain(dom)
 	var creds []renewal.Credential
 	seen := make(map[string]bool)
 	addCred := func(providerType, key, secret, zoneID string) {
@@ -337,6 +337,7 @@ func (s *Service) detectRenewalIfNeeded(ctx context.Context, dom *db.Domain) {
 		}
 	}
 
+	creds = prioritizeRenewalCreds(creds, hint)
 	det, detectErr := renewal.Detect(ctx, dom.Host, dom.Port, creds)
 	now := time.Now().UTC()
 	if detectErr != nil && renewal.IsPermissionError(detectErr) {
@@ -353,6 +354,34 @@ func (s *Service) detectRenewalIfNeeded(ctx context.Context, dom *db.Domain) {
 	}
 	// Cache empty detection attempt and clear stale platform labels.
 	_ = s.db.UpdateDomainRenewal(dom.ID, "", "", "", false, 0, &now, "", "")
+}
+
+func renewalHintForDomain(dom *db.Domain) string {
+	if dom == nil {
+		return ""
+	}
+	if hint := renewalPlatformHint(dom.PlatformName); hint != "" {
+		return hint
+	}
+	return renewalPlatformHint(dom.NSProvider)
+}
+
+// prioritizeRenewalCreds puts credentials matching the authoritative platform first,
+// so a host served by one platform is not misdetected via another platform's certificate.
+func prioritizeRenewalCreds(creds []renewal.Credential, hint string) []renewal.Credential {
+	if hint == "" {
+		return creds
+	}
+	preferred := make([]renewal.Credential, 0, len(creds))
+	others := make([]renewal.Credential, 0, len(creds))
+	for _, cred := range creds {
+		if strings.EqualFold(cred.ProviderType, hint) {
+			preferred = append(preferred, cred)
+		} else {
+			others = append(others, cred)
+		}
+	}
+	return append(preferred, others...)
 }
 
 func renewalPlatformHint(platformName string) string {

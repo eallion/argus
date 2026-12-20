@@ -286,7 +286,7 @@ export function DomainModal({
           <Input
             label="平台名称"
             placeholder="例如：Cloudflare、阿里云、内网"
-            description="不勾选时随巡检自动识别：CNAME → 托管/CDN 品牌；IP → ASN 厂商；内网 IP（含 Tailscale/CGNAT 100.64.0.0/10）标记为内网；家宽或未知厂商标记为其他。勾选并填写后锁定，不再被自动识别覆盖；取消勾选恢复自动识别。"
+            description="不勾选时随巡检自动识别：CNAME → 托管/CDN 品牌；IP → ASN 厂商；实际权威 NS 优先于同步配置中的解析商；内网 IP（含 Tailscale/CGNAT 100.64.0.0/10）标记为内网；家宽或未知厂商标记为其他。勾选并填写后锁定，不再被自动识别覆盖；取消勾选恢复自动识别。"
             value={platformName}
             disabled={!platformManual}
             onChange={(e) => setPlatformName(e.target.value)}

@@ -2,6 +2,10 @@
 
 基于 Go 开发的轻量级、全功能 SSL 证书与域名到期监控系统。提供现代化 Web 控制台、单管理员账号安全鉴权、嵌入式 SQLite 数据持久化与多渠道告警通知。所有配置均直接在 Web 界面完成，无需任何繁琐的 YAML 配置文件。
 
+> [!NOTE]
+> Argus（阿耳戈斯）：希腊神话中的百眼巨人。  
+> 全部代码基于 AI 构建 [b7a77ae](https://github.com/eallion/argus/commit/b7a77ae44233206d612bdcaebb44ba8a741ade8f)。  
+
 ---
 
 ## 核心特性
@@ -41,22 +45,28 @@
 ### 方式一：Docker Compose 运行（推荐）
 
 1. **启动容器**：
+
    ```bash
    docker compose up -d
    ```
+
 2. **访问控制台**：
    在浏览器中打开 `http://localhost:42905`，首次访问将引导创建管理员账号。
 
 ### 方式二：本地开发与调试 (Go 原生)
 
 1. **构建前端**：
+
    ```bash
    cd frontend && npm install && npm run build && cd ..
    ```
+
 2. **启动服务**：
+
    ```bash
    go run .
    ```
+
 3. 服务将在本地 `http://localhost:42905` 启动，SQLite 数据库将自动创建在 `./data/argus.db`。
 
 ### 环境变量
@@ -71,7 +81,7 @@
 同一云平台同一账号只需在“设置 → API 凭据”保存一套凭据，DNS 自动同步与自动续期识别共用；同一平台可保存多个账号，识别时会依次尝试匹配。
 
 | 平台 | 用途 | 所需权限 |
-|---|---|---|
+| --- | --- | --- |
 | Cloudflare | DNS 同步 | `Zone:Read`、`DNS:Read` |
 | Cloudflare | 自动续期识别 | `SSL and Certificates Read` |
 | 阿里云 ESA | DNS 同步 | `AliyunESAReadOnlyAccess`（含 `ListSites`、`ListRecords`） |

@@ -311,10 +311,23 @@ func (s *Service) inMaintenanceWindow(now time.Time) bool {
 	return !now.Before(start) && now.Before(end)
 }
 
+func isInternalTarget(ctx context.Context, dom *db.Domain) bool {
+	if dom == nil {
+		return false
+	}
+	if dom.PlatformSource == "private" || strings.TrimSpace(dom.PlatformName) == "内网" {
+		return true
+	}
+	if hostinfo.ContainsPrivateIP(dom.SSLError) || hostinfo.ContainsPrivateIP(dom.SSLDetails) {
+		return true
+	}
+	return hostinfo.IsPrivateHost(ctx, dom.Host)
+}
+
 func (s *Service) processDomainAlert(ctx context.Context, updated *db.Domain) {
 	// Targets that only resolve to private addresses are not actionable for external
 	// notifications; skip them entirely without changing alert state.
-	if updated != nil && (updated.PlatformSource == "private" || hostinfo.IsPrivateHost(ctx, updated.Host)) {
+	if updated != nil && isInternalTarget(ctx, updated) {
 		log.Printf("[Argus] 目标 %s 解析为内网地址，跳过告警通知", updated.Host)
 		return
 	}
@@ -446,11 +459,24 @@ func (s *Service) FlushAggregated() (int, error) {
 	if len(items) == 0 {
 		return 0, nil
 	}
+	allDomains, _ := s.db.GetAllDomains()
+	byHost := make(map[string]*db.Domain, len(allDomains))
+	for i := range allDomains {
+		byHost[strings.ToLower(allDomains[i].Host)] = &allDomains[i]
+	}
 	hosts := make([]string, 0, len(items))
 	valid := make([]db.PendingAlert, 0, len(items))
 	for _, item := range items {
 		hosts = append(hosts, item.Host)
-		if hostinfo.IsPrivateHost(context.Background(), item.Host) {
+		dom := byHost[strings.ToLower(item.Host)]
+		hasPrivateMessage := false
+		for _, msg := range item.Messages {
+			if hostinfo.ContainsPrivateIP(msg) {
+				hasPrivateMessage = true
+				break
+			}
+		}
+		if hasPrivateMessage || isInternalTarget(context.Background(), dom) || hostinfo.IsPrivateHost(context.Background(), item.Host) {
 			log.Printf("[Argus] 待合并告警 %s 解析为内网地址，已跳过", item.Host)
 			continue
 		}

@@ -192,6 +192,23 @@ func Detect(ctx context.Context, host, port, dnsProviderName string) Result {
 	return Result{Name: "其他", Source: "other", Detail: "无法解析 IP/NS"}
 }
 
+// ContainsPrivateIP reports whether text contains a private IP literal, such as a dial error
+// like "dial tcp 192.168.0.2:443: i/o timeout".
+func ContainsPrivateIP(text string) bool {
+	for _, token := range strings.Fields(text) {
+		candidate := strings.Trim(token, "\"'`,;")
+		candidate = strings.TrimRight(candidate, ":")
+		if host, _, err := net.SplitHostPort(candidate); err == nil {
+			candidate = host
+		}
+		candidate = strings.Trim(candidate, "[](){}<>")
+		if ip := net.ParseIP(candidate); ip != nil && isPrivateIP(ip) {
+			return true
+		}
+	}
+	return false
+}
+
 // IsPrivateHost reports whether every resolved address of the host is a private address.
 // It is used to suppress notifications for targets that only resolve inside the LAN.
 func IsPrivateHost(ctx context.Context, host string) bool {

@@ -174,3 +174,44 @@ func TestPrivateHostDomainDoesNotAlert(t *testing.T) {
 		t.Fatalf("private host must not alert, total=%d err=%v", total, err)
 	}
 }
+
+func TestFlushAggregatedSkipsStoredPrivateDomain(t *testing.T) {
+	database, err := db.InitDB(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	defer database.Close()
+	dom, err := database.AddDomain("internal.example.com", "443", true, false, false, "", false, false, "")
+	if err != nil {
+		t.Fatalf("AddDomain: %v", err)
+	}
+	now := time.Now().UTC()
+	if err := database.UpdateDomainPlatform(dom.ID, "内网", "private", "IP: 192.168.0.2", false, &now); err != nil {
+		t.Fatalf("set platform: %v", err)
+	}
+	if err := database.UpsertPendingAlert("internal.example.com", "", []string{"- SSL 证书 [检测失败]: timeout"}, "critical"); err != nil {
+		t.Fatalf("UpsertPendingAlert: %v", err)
+	}
+	svc := NewService(database, "test", func(string) *notifier.Notifier { return nil }, nil)
+	count, err := svc.FlushAggregated()
+	if err != nil {
+		t.Fatalf("FlushAggregated: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("expected 0 notifications, got %d", count)
+	}
+	if pending, _ := database.ListPendingAlerts(); len(pending) != 0 {
+		t.Fatalf("internal pending alerts should be cleaned, got %d", len(pending))
+	}
+}
+
+func TestPrivateIPErrorMessageSuppressesAlert(t *testing.T) {
+	dbDom := &db.Domain{
+		Host:           "public.example.com",
+		PlatformSource: "other",
+		SSLError:       "dial tcp 192.168.0.2:443: i/o timeout",
+	}
+	if !isInternalTarget(context.Background(), dbDom) {
+		t.Fatal("private IP in SSL error should be treated as internal")
+	}
+}

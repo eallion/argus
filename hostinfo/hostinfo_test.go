@@ -93,3 +93,22 @@ func TestIsPrivateHost(t *testing.T) {
 		}
 	}
 }
+
+func TestContainsPrivateIP(t *testing.T) {
+	cases := []struct {
+		text string
+		want bool
+	}{
+		{"dial tcp 192.168.0.2:443: i/o timeout", true},
+		{"dial tcp 100.64.0.1:443: i/o timeout", true},
+		{"dial tcp [fd7a:115c:a1e0::1]:443: i/o timeout", true},
+		{"dial tcp 1.1.1.1:443: i/o timeout", false},
+		{"remote error: tls: internal error", false},
+		{"", false},
+	}
+	for _, c := range cases {
+		if got := ContainsPrivateIP(c.text); got != c.want {
+			t.Errorf("ContainsPrivateIP(%q)=%v want %v", c.text, got, c.want)
+		}
+	}
+}

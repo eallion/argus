@@ -85,6 +85,23 @@ func NewServer(
 		_ = database.SetSetting("auto_pin_removed", "1")
 	}
 
+	// 清理旧版本通过 DNS 同步误导入的控制记录（如 _acme-challenge CNAME、通配符记录）。
+	if database.GetSetting("invalid_sync_domains_cleaned_v1", "") == "" {
+		if allDoms, err := database.GetAllDomains(); err == nil {
+			var invalidIDs []int64
+			for _, d := range allDoms {
+				if strings.EqualFold(strings.TrimSpace(d.Source), "dns_sync") && !dns_provider.IsMonitorableHostname(d.Host) {
+					invalidIDs = append(invalidIDs, d.ID)
+				}
+			}
+			if len(invalidIDs) > 0 {
+				_ = database.BatchDeleteDomains(invalidIDs)
+				log.Printf("[Argus] 已清理 %d 个由 DNS 同步误导入的无效控制记录目标", len(invalidIDs))
+			}
+		}
+		_ = database.SetSetting("invalid_sync_domains_cleaned_v1", "1")
+	}
+
 	s.routes()
 	return s
 }
@@ -2358,7 +2375,7 @@ func (s *Server) handleFetchDNSRecords(w http.ResponseWriter, r *http.Request) {
 	seen := make(map[string]bool)
 	for _, rec := range records {
 		norm := dns_provider.NormalizeDomainName(rec.Name, domain)
-		if norm != "" && !seen[norm] {
+		if dns_provider.IsMonitorableHostname(norm) && !seen[norm] {
 			seen[norm] = true
 			rawNames = append(rawNames, norm)
 		}
@@ -2499,7 +2516,7 @@ func (s *Server) executeDNSSync(
 	seen := make(map[string]bool)
 	for _, rec := range records {
 		norm := dns_provider.NormalizeDomainName(rec.Name, normApex)
-		if norm != "" && !seen[norm] {
+		if dns_provider.IsMonitorableHostname(norm) && !seen[norm] {
 			seen[norm] = true
 			rawNames = append(rawNames, norm)
 		}
@@ -2585,6 +2602,13 @@ func (s *Server) executeDNSSync(
 			continue
 		}
 
+		// Control records (_acme-challenge CNAME, wildcard etc.) are not probe targets;
+		// remove previously synced ones immediately instead of waiting in pending state.
+		if !dns_provider.IsMonitorableHostname(dom.Host) {
+			deleteIDs = append(deleteIDs, dom.ID)
+			deletedDomains = append(deletedDomains, dom.Host)
+			continue
+		}
 		if inAllowed {
 			if dom.SyncPendingDelete {
 				restoreIDs = append(restoreIDs, dom.ID)

@@ -159,6 +159,34 @@ func IsWebRecordType(t string) bool {
 	}
 }
 
+// IsMonitorableHostname reports whether a DNS record name is a valid HTTP/HTTPS
+// probe target. Control records such as _acme-challenge CNAME delegations,
+// _dmarc/_domainkey and wildcard records are not monitorable hostnames.
+func IsMonitorableHostname(name string) bool {
+	n := strings.TrimRight(strings.ToLower(strings.TrimSpace(name)), ".")
+	if n == "" || len(n) > 253 || strings.ContainsAny(n, "*_ ") {
+		return false
+	}
+	labels := strings.Split(n, ".")
+	if len(labels) < 2 {
+		return false
+	}
+	for _, label := range labels {
+		if label == "" || len(label) > 63 {
+			return false
+		}
+		if strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return false
+		}
+		for _, r := range label {
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // NormalizeDomainName cleans and normalizes domain record
 func NormalizeDomainName(name, rootDomain string) string {
 	n := strings.TrimRight(strings.ToLower(strings.TrimSpace(name)), ".")

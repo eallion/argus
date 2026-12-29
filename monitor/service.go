@@ -113,6 +113,24 @@ func (s *Service) checkDomain(ctx context.Context, dom *db.Domain) (*db.Domain, 
 	started := time.Now()
 	s.metrics.ChecksTotal.Add(1)
 
+	// DNS control records such as _acme-challenge CNAME or wildcard entries are not
+	// valid HTTP/SSL probe targets; mark them skipped instead of reporting a failed check.
+	if strings.ContainsAny(dom.Host, "_*") {
+		err := s.db.UpdateDomainCheckResultWithCert(
+			dom.ID, 0, nil, "", "skipped", "", "", "", "",
+			false, nil, "", "", "",
+			0, nil, "skipped", "",
+		)
+		if err != nil {
+			s.metrics.ChecksFailed.Add(1)
+			return nil, err
+		}
+		_ = s.db.AddCheckHistory(dom.ID, "skipped", 0, "skipped", 0, time.Since(started).Milliseconds())
+		updated, _ := s.db.GetDomainByID(dom.ID)
+		s.broadcast("domain_updated", map[string]interface{}{"id": dom.ID, "host": dom.Host})
+		return updated, nil
+	}
+
 	timeoutStr := s.db.GetSetting("timeout", "10s")
 	timeout, err := time.ParseDuration(timeoutStr)
 	if err != nil || timeout <= 0 {

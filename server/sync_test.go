@@ -43,6 +43,8 @@ func TestExecuteDNSSync_DeleteSubdomains(t *testing.T) {
 			{Name: "legacy-sub.example.com", Type: "A", Value: "1.2.3.3"},
 			{Name: "new-sub.example.com", Type: "A", Value: "1.2.3.4"},
 			{Name: "blocked-sub.example.com", Type: "A", Value: "1.2.3.5"},
+			{Name: "_acme-challenge.example.com", Type: "CNAME", Value: "acme.example.net"},
+			{Name: "*.example.com", Type: "A", Value: "1.2.3.6"},
 		},
 	}
 	dns_provider.RegisterProvider(mock, dns_provider.ProviderMeta{
@@ -80,6 +82,7 @@ func TestExecuteDNSSync_DeleteSubdomains(t *testing.T) {
 		{Host: "blocked-sub.example.com", Port: "443", CheckSSL: &bTrue, CheckDomain: false},
 		{Host: "api.other.org", Port: "443", CheckSSL: &bTrue, CheckDomain: false},
 		{Host: "manual-sub.example.com", Port: "443", CheckSSL: &bTrue, CheckDomain: false},
+		{Host: "_acme-challenge.example.com", Port: "443", CheckSSL: &bTrue, CheckDomain: false},
 	})
 	if err != nil {
 		t.Fatalf("BatchAddDomains failed: %v", err)
@@ -88,7 +91,7 @@ func TestExecuteDNSSync_DeleteSubdomains(t *testing.T) {
 	allSeed, _ := database.GetAllDomains()
 	for _, d := range allSeed {
 		switch d.Host {
-		case "example.com", "www.example.com", "legacy-sub.example.com", "deleted-sub.example.com", "blocked-sub.example.com":
+		case "example.com", "www.example.com", "legacy-sub.example.com", "deleted-sub.example.com", "blocked-sub.example.com", "_acme-challenge.example.com":
 			if err := database.UpdateDomainSyncOwner(d.ID, "dns_sync", 0); err != nil {
 				t.Fatalf("mark owner: %v", err)
 			}
@@ -111,8 +114,8 @@ func TestExecuteDNSSync_DeleteSubdomains(t *testing.T) {
 	if res.Added != 1 {
 		t.Errorf("expected Added=1 (new-sub), got %d", res.Added)
 	}
-	if res.PendingDelete != 2 || res.Deleted != 0 {
-		t.Errorf("expected first sync to mark 2 pending and delete 0, got pending=%d deleted=%d", res.PendingDelete, res.Deleted)
+	if res.PendingDelete != 2 || res.Deleted != 1 {
+		t.Errorf("expected first sync to mark 2 pending and delete 1 invalid control target, got pending=%d deleted=%d", res.PendingDelete, res.Deleted)
 	}
 
 	// 验证数据库现有域名
@@ -139,6 +142,9 @@ func TestExecuteDNSSync_DeleteSubdomains(t *testing.T) {
 	}
 	if !hosts["new-sub.example.com"] {
 		t.Errorf("new-sub.example.com should be added")
+	}
+	if hosts["_acme-challenge.example.com"] || hosts["*.example.com"] {
+		t.Errorf("ACME challenge and wildcard records must not be imported as targets")
 	}
 	if !hosts["api.other.org"] {
 		t.Errorf("api.other.org should not be affected")

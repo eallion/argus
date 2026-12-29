@@ -353,8 +353,9 @@ function DnsImportPanel({
         if (credRes?.id) payload.provider_id = credRes.id;
       }
 
+      let savedConfigId = 0;
       try {
-        await dnsApi.saveSyncConfig(
+        const savedConfig = await dnsApi.saveSyncConfig(
           {
             provider_id: payload.provider_id,
             domain: payload.domain,
@@ -366,11 +367,13 @@ function DnsImportPanel({
           },
           true,
         );
+        savedConfigId = savedConfig?.id || 0;
       } catch {
         // non-fatal: continue sync even if config save failed
       }
 
       const syncRes = await dnsApi.syncNow({
+        sync_config_id: savedConfigId || undefined,
         fetch_params: payload,
         check_ssl: checkSSL,
         check_domain: checkDomain,

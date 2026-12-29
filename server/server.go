@@ -2457,6 +2457,13 @@ func (s *Server) executeDNSSync(
 	if normApex == "" {
 		return nil, fmt.Errorf("目标主域名不能为空")
 	}
+	// An ad-hoc sync (e.g. from API import) may omit the config ID. Bind it to the
+	// apex's existing sync config so ownership-based deletion/restoration works.
+	if syncConfigID <= 0 {
+		if conf, cerr := s.db.GetDNSSyncConfigByDomain(normApex); cerr == nil && conf != nil {
+			syncConfigID = conf.ID
+		}
+	}
 	lockKey := "domain:" + normApex
 	if syncConfigID > 0 {
 		lockKey = fmt.Sprintf("config:%d", syncConfigID)
@@ -2798,6 +2805,12 @@ func (s *Server) handleSyncDNSNow(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		jsonError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+
+	if syncConf == nil {
+		if existing, cerr := s.db.GetDNSSyncConfigByDomain(domain); cerr == nil && existing != nil {
+			syncConf = existing
+		}
 	}
 
 	var syncConfID int64

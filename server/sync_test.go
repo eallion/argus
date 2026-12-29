@@ -209,3 +209,72 @@ func TestExecuteDNSSync_DeleteSubdomains(t *testing.T) {
 		}
 	}
 }
+
+func TestExecuteDNSSync_AdHocSyncUsesConfigOwnership(t *testing.T) {
+	tmpDir, err := os.MkdirTemp("", "argus-test-sync-adhoc-*")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tmpDir)
+
+	database, err := db.InitDB(filepath.Join(tmpDir, "test.db"))
+	if err != nil {
+		t.Fatalf("failed to init db: %v", err)
+	}
+	defer database.Close()
+
+	mock := &mockProvider{
+		records: []dns_provider.Record{
+			{Name: "example.com", Type: "A", Value: "1.1.1.1"},
+			{Name: "keep.example.com", Type: "A", Value: "1.1.1.2"},
+			{Name: "renamed.example.com", Type: "A", Value: "1.1.1.3"},
+		},
+	}
+	dns_provider.RegisterProvider(mock, dns_provider.ProviderMeta{Type: "mock_sync_test", Name: "MockAdHocTest"})
+
+	bCheckSSL := true
+	_, err = database.BatchAddDomains([]db.DomainImportItem{
+		{Host: "example.com", Port: "443", CheckSSL: &bCheckSSL, CheckDomain: true, Source: "dns_sync"},
+		{Host: "keep.example.com", Port: "443", CheckSSL: &bCheckSSL, Source: "dns_sync"},
+		{Host: "old-name.example.com", Port: "443", CheckSSL: &bCheckSSL, Source: "dns_sync"},
+	})
+	if err != nil {
+		t.Fatalf("BatchAddDomains failed: %v", err)
+	}
+
+	conf := &db.DNSSyncConfig{
+		Domain:           "example.com",
+		CheckDomain:      true,
+		DefaultPort:      "443",
+		DeleteGraceHours: 24,
+		MaxDeletePercent: 100,
+	}
+	if err := database.SaveDNSSyncConfig(conf); err != nil {
+		t.Fatalf("SaveDNSSyncConfig failed: %v", err)
+	}
+
+	srv := &Server{db: database}
+	cfg := dns_provider.ProviderConfig{ProviderType: "mock_sync_test", AuthKey: "dummy"}
+	// Simulate an API import sync that omits sync_config_id.
+	res, err := srv.ExecuteDNSSync("example.com", cfg, nil, "443", &bCheckSSL, true, 0)
+	if err != nil {
+		t.Fatalf("ExecuteDNSSync failed: %v", err)
+	}
+	if res.PendingDelete != 1 || res.Added != 1 {
+		t.Fatalf("first ad-hoc sync: expected pending=1 added=1, got pending=%d added=%d", res.PendingDelete, res.Added)
+	}
+
+	res2, err := srv.ExecuteDNSSync("example.com", cfg, nil, "443", &bCheckSSL, true, 0)
+	if err != nil {
+		t.Fatalf("second ExecuteDNSSync failed: %v", err)
+	}
+	if res2.Deleted != 1 {
+		t.Fatalf("second ad-hoc sync: expected deleted=1, got %d", res2.Deleted)
+	}
+	all, _ := database.GetAllDomains()
+	for _, d := range all {
+		if d.Host == "old-name.example.com" {
+			t.Fatalf("old-name.example.com should be deleted after rename sync")
+		}
+	}
+}

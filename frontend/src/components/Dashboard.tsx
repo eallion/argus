@@ -1289,6 +1289,14 @@ export function Dashboard(props: DashboardProps) {
     if (window.history?.pushState) window.history.pushState({}, "", "/");
   };
 
+  const showAllTargets = () => {
+    setViewMode("all");
+    setCurrentApex("");
+    setActiveFilter("all");
+    setSearchQuery("");
+    setPage(1);
+  };
+
   const changeFilter = (name: FilterName) => {
     if (activeFilter === name && name !== "all") {
       setActiveFilter("all");
@@ -1612,10 +1620,10 @@ export function Dashboard(props: DashboardProps) {
 
           <button
             type="button"
-            onClick={() => changeFilter("all")}
-            title="点击筛选：显示全部监控目标"
+            onClick={showAllTargets}
+            title="点击跳转到全部监控目标"
             className={`flex items-center gap-3 rounded-xl border bg-kumo-base p-4 text-left transition-colors hover:bg-kumo-tint ${
-              activeFilter === "all"
+              viewMode === "all" && activeFilter === "all" && !searchQuery
                 ? "border-kumo-brand ring-1 ring-kumo-brand"
                 : "border-kumo-line"
             }`}

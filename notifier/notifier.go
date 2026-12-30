@@ -219,7 +219,7 @@ func (n *Notifier) sendPushplusFromQuery(scheme, apiHost, endpointPath, token st
 	channel := strings.TrimSpace(q.Get("channel"))
 	template := strings.TrimSpace(q.Get("template"))
 	if template == "" {
-		template = "markdown"
+		template = "html"
 	}
 	topic := strings.TrimSpace(q.Get("topic"))
 	option := strings.TrimSpace(q.Get("option"))
@@ -235,6 +235,9 @@ func (n *Notifier) sendPushplusFromQuery(scheme, apiHost, endpointPath, token st
 func (n *Notifier) sendPushplusAPI(scheme, apiHost, endpointPath, token, method, channel, template, topic, option, to, callbackURL, title, message string) error {
 	if endpointPath == "" {
 		endpointPath = "/send"
+	}
+	if strings.EqualFold(strings.TrimSpace(template), "html") {
+		message = renderNotificationHTML(title, message)
 	}
 	var req *http.Request
 	var err error
@@ -455,11 +458,12 @@ func (n *Notifier) SendSingle(rawURL, title, message string) error {
 		return n.sendPushplusWebhook("https://"+strings.TrimPrefix(trimmed, "generic://"), title, message)
 	}
 
-	// 3. SMTP 邮件处理 (拆分带名称发件人；若未指定 subject 参数，动态追加通知标题作为邮件主题)
-	targetURL := trimmed
+	// 3. SMTP 邮件处理 (默认使用 Argus HTML 模板发送 multipart/alternative 邮件，显式 usehtml=no 时回退纯文本)
 	if strings.HasPrefix(trimmed, "smtp://") || strings.HasPrefix(trimmed, "smtps://") {
-		targetURL = normalizeSMTPURL(trimmed, title)
+		targetURL := normalizeSMTPURL(trimmed, title)
+		return n.sendSMTP(targetURL, title, message)
 	}
+	targetURL := trimmed
 
 	// 4. 通用 Shoutrrr 发送 (显式传递 params.SetTitle 以确保 generic json/bark/ntfy/slack/discord 等携带标题)
 	sender, err := shoutrrr.CreateSender(targetURL)
@@ -514,10 +518,11 @@ func (n *Notifier) Send(title, message string) error {
 		go func() {
 			defer wg.Done()
 			payload := map[string]interface{}{
-				"urls":  n.cfg.Apprise.URLs,
-				"title": title,
-				"body":  message,
-				"type":  "warning",
+				"urls":   n.cfg.Apprise.URLs,
+				"title":  title,
+				"body":   renderNotificationHTML(title, message),
+				"format": "html",
+				"type":   "warning",
 			}
 			data, err := json.Marshal(payload)
 			if err != nil {

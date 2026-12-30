@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Argus 邮件通知模板 Demo</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #0f172a;
+      --muted: #64748b;
+      --line: #e2e8f0;
+      --page: #eef2f7;
+      --brand: #2563eb;
+      --brand-dark: #1d4ed8;
+      --critical: #dc2626;
+      --critical-bg: #fef2f2;
+      --critical-line: #fecaca;
+      --warning: #ea580c;
+      --warning-bg: #fff7ed;
+      --warning-line: #fed7aa;
+      --success: #059669;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 28px 16px 48px;
+      background:
+        radial-gradient(circle at 15% 0%, rgba(56, 189, 248, 0.12), transparent 32%),
+        radial-gradient(circle at 85% 8%, rgba(139, 92, 246, 0.1), transparent 30%),
+        var(--page);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      line-height: 1.5;
+    }
+    .demo-shell { max-width: 680px; margin: 0 auto; }
+    .demo-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; flex-wrap: wrap; }
+    .demo-kicker { margin: 0 0 3px; color: #475569; font-size: 12px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; }
+    .demo-title { margin: 0; font-size: 20px; line-height: 1.3; letter-spacing: -0.01em; }
+    .demo-note { margin: 5px 0 0; color: var(--muted); font-size: 12px; }
+    .switcher { display: inline-flex; padding: 4px; border: 1px solid #dbe3ee; border-radius: 12px; background: rgba(255,255,255,0.82); box-shadow: 0 2px 8px rgba(15,23,42,0.04); }
+    .switcher button { border: 0; border-radius: 8px; padding: 8px 13px; background: transparent; color: #64748b; cursor: pointer; font: inherit; font-size: 13px; font-weight: 600; }
+    .switcher button[aria-pressed="true"] { background: #0f172a; color: #fff; box-shadow: 0 2px 7px rgba(15,23,42,0.18); }
+    .subject-line { display: flex; gap: 8px; align-items: baseline; margin: 0 0 10px; padding: 0 4px; color: var(--muted); font-size: 12px; }
+    .subject-line strong { color: #334155; font-weight: 600; }
+    .subject-line span { min-width: 0; overflow-wrap: anywhere; }
+    .email-wrap { width: 100%; }
+    .email {
+      width: 100%;
+      overflow: hidden;
+      border: 1px solid #dce4ee;
+      border-radius: 18px;
+      background: #ffffff;
+      box-shadow: 0 18px 48px rgba(15, 23, 42, 0.12), 0 2px 8px rgba(15, 23, 42, 0.05);
+    }
+    .email-header {
+      position: relative;
+      overflow: hidden;
+      padding: 26px 30px 24px;
+      background-color: #0b0f19;
+      background-image:
+        radial-gradient(circle at 90% 0%, rgba(99, 102, 241, 0.42), transparent 34%),
+        radial-gradient(circle at 8% 100%, rgba(56, 189, 248, 0.18), transparent 36%),
+        linear-gradient(135deg, #0b0f19 0%, #111827 64%, #131c33 100%);
+      color: #ffffff;
+    }
+    .brand-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .brand { display: flex; align-items: center; gap: 11px; }
+    .brand-mark {
+      display: inline-flex;
+      width: 38px;
+      height: 38px;
+      align-items: center;
+      justify-content: center;
+      border-radius: 11px;
+      background-color: #6366f1;
+      background-image: linear-gradient(135deg, #38bdf8 0%, #6366f1 52%, #a855f7 100%);
+      color: #ffffff;
+      font-size: 22px;
+      font-weight: 700;
+      line-height: 1;
+      box-shadow: 0 8px 20px rgba(56, 189, 248, 0.22);
+    }
+    .brand-name { margin: 0; color: #ffffff; font-size: 14px; font-weight: 800; letter-spacing: 0.16em; }
+    .brand-sub { margin: 1px 0 0; color: #94a3b8; font-size: 11px; }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      flex: 0 0 auto;
+      padding: 6px 10px;
+      border: 1px solid rgba(248, 113, 113, 0.28);
+      border-radius: 999px;
+      background: rgba(127, 29, 29, 0.28);
+      color: #fecaca;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+    .status-pill::before { content: ""; width: 6px; height: 6px; border-radius: 999px; background: #f87171; box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.14); }
+    .status-pill.warning { border-color: rgba(251, 146, 60, 0.3); background: rgba(124, 45, 18, 0.26); color: #fed7aa; }
+    .status-pill.warning::before { background: #fb923c; box-shadow: 0 0 0 3px rgba(251, 146, 60, 0.14); }
+    .status-pill.info { border-color: rgba(125, 211, 252, 0.28); background: rgba(12, 74, 110, 0.28); color: #bae6fd; }
+    .status-pill.info::before { background: #38bdf8; box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.14); }
+    .header-eyebrow { margin: 24px 0 7px; color: #7dd3fc; font-size: 11px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase; }
+    .header-title { margin: 0; max-width: 520px; color: #ffffff; font-size: 25px; line-height: 1.28; font-weight: 700; letter-spacing: -0.02em; }
+    .header-desc { margin: 9px 0 0; max-width: 520px; color: #cbd5e1; font-size: 13px; line-height: 1.65; }
+    .stats { display: flex; gap: 10px; margin-top: 22px; }
+    .stat {
+      flex: 1 1 0;
+      min-width: 0;
+      padding: 11px 13px;
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      border-radius: 11px;
+      background: rgba(255, 255, 255, 0.055);
+    }
+    .stat-label { display: block; color: #94a3b8; font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+    .stat-value { display: block; margin-top: 3px; color: #ffffff; font-size: 20px; font-weight: 700; line-height: 1.2; }
+    .stat-value.critical { color: #fca5a5; }
+    .stat-value.warning { color: #fdba74; }
+    .email-body { padding: 25px 30px 30px; background: #ffffff; }
+    .meta-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 17px; flex-wrap: wrap; }
+    .meta-text { margin: 0; color: #64748b; font-size: 12px; line-height: 1.55; }
+    .meta-text strong { color: #334155; font-weight: 600; }
+    .section-label { margin: 0 0 10px; color: #334155; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; }
+    .alert-card {
+      margin: 0 0 12px;
+      padding: 16px 17px 15px;
+      border: 1px solid var(--line);
+      border-left: 4px solid #94a3b8;
+      border-radius: 12px;
+      background: #ffffff;
+    }
+    .alert-card:last-child { margin-bottom: 0; }
+    .alert-card.critical { border-color: var(--critical-line); border-left-color: var(--critical); background: linear-gradient(90deg, #fffafa 0%, #ffffff 65%); }
+    .alert-card.warning { border-color: var(--warning-line); border-left-color: var(--warning); background: linear-gradient(90deg, #fffbf7 0%, #ffffff 65%); }
+    .alert-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 11px; }
+    .alert-host-wrap { min-width: 0; }
+    .alert-host { margin: 0; color: #0f172a; font-size: 15px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+    .alert-sub { margin: 3px 0 0; color: #94a3b8; font-size: 11px; }
+    .badge { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; padding: 4px 9px; border: 1px solid transparent; border-radius: 999px; font-size: 11px; font-weight: 700; line-height: 1.4; }
+    .badge::before { content: ""; width: 5px; height: 5px; border-radius: 999px; background: currentColor; }
+    .badge.critical { border-color: #fecaca; background: var(--critical-bg); color: #b91c1c; }
+    .badge.warning { border-color: #fed7aa; background: var(--warning-bg); color: #c2410c; }
+    .badge.info { border-color: #bae6fd; background: #f0f9ff; color: #0369a1; }
+    .issue-list { display: flex; flex-direction: column; gap: 8px; }
+    .issue { display: flex; align-items: flex-start; gap: 9px; color: #334155; font-size: 13px; line-height: 1.6; }
+    .issue-dot { width: 6px; height: 6px; flex: 0 0 auto; margin-top: 6px; border-radius: 999px; background: #94a3b8; }
+    .alert-card.critical .issue-dot { background: #ef4444; }
+    .alert-card.warning .issue-dot { background: #f97316; }
+    .issue-label { display: inline-block; margin-right: 5px; padding: 1px 6px; border-radius: 5px; background: #f1f5f9; color: #475569; font-size: 11px; font-weight: 700; line-height: 1.55; vertical-align: baseline; white-space: nowrap; }
+    .issue-detail { min-width: 0; overflow-wrap: anywhere; }
+    .issue-detail strong { color: #0f172a; font-weight: 700; }
+    .divider { height: 1px; margin: 23px 0 20px; background: #e2e8f0; border: 0; }
+    .cta-wrap { text-align: center; padding: 2px 0 22px; }
+    .cta {
+      display: inline-block;
+      padding: 12px 23px;
+      border-radius: 10px;
+      background-color: var(--brand);
+      background-image: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
+      color: #ffffff !important;
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1.4;
+      text-decoration: none;
+      box-shadow: 0 8px 18px rgba(37, 99, 235, 0.22);
+    }
+    .cta:hover { background-color: var(--brand-dark); }
+    .cta-hint { margin: 9px 0 0; color: #94a3b8; font-size: 11px; }
+    .email-footer { padding: 17px 30px 20px; border-top: 1px solid #e8eef5; background: #f8fafc; text-align: center; }
+    .footer-brand { margin: 0; color: #475569; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; }
+    .footer-text { margin: 5px 0 0; color: #94a3b8; font-size: 11px; line-height: 1.65; }
+    .footer-text a { color: #64748b; text-decoration: underline; text-underline-offset: 2px; }
+    .variant { display: none; }
+    .variant.active { display: block; }
+    .test-note { margin: 0 0 16px; padding: 12px 14px; border: 1px solid #bfdbfe; border-radius: 10px; background: #eff6ff; color: #1e40af; font-size: 12px; line-height: 1.6; }
+    @media (max-width: 520px) {
+      body { padding: 18px 10px 34px; }
+      .email { border-radius: 14px; }
+      .email-header { padding: 21px 20px 20px; }
+      .email-body { padding: 21px 20px 24px; }
+      .email-footer { padding: 16px 20px 18px; }
+      .header-title { font-size: 21px; }
+      .brand-sub { display: none; }
+      .stats { gap: 7px; }
+      .stat { padding: 10px 9px; }
+      .stat-label { font-size: 9px; letter-spacing: 0.03em; }
+      .stat-value { font-size: 17px; }
+      .alert-head { gap: 8px; }
+      .switcher button { padding: 7px 10px; font-size: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="demo-shell">
+    <div class="demo-head">
+      <div>
+        <p class="demo-kicker">Argus · Email Template Demo</p>
+        <h1 class="demo-title">现代化邮件通知模板</h1>
+        <p class="demo-note">仅作预览，确认后再接入正式通知流程。</p>
+      </div>
+      <div class="switcher" role="group" aria-label="切换邮件模板预览">
+        <button type="button" data-target="summary" aria-pressed="true">合并汇总</button>
+        <button type="button" data-target="single" aria-pressed="false">单项告警</button>
+      </div>
+    </div>
+
+    <section class="variant active" id="variant-summary">
+      <p class="subject-line"><strong>邮件主题</strong><span>[Argus 告警汇总] 发现 3 项域名/证书异常 (合并通知)</span></p>
+      <div class="email-wrap">
+        <article class="email" aria-label="合并汇总邮件模板">
+          <header class="email-header">
+            <div class="brand-row">
+              <div class="brand">
+                <span class="brand-mark" aria-hidden="true">◎</span>
+                <div>
+                  <p class="brand-name">ARGUS</p>
+                  <p class="brand-sub">SSL 证书与域名监控</p>
+                </div>
+              </div>
+              <span class="status-pill">需要关注</span>
+            </div>
+            <p class="header-eyebrow">Alert Summary · 每日汇总</p>
+            <h2 class="header-title">检测到 3 项域名 / 证书异常</h2>
+            <p class="header-desc">以下监控目标需要关注，请及时检查证书与域名状态。</p>
+            <div class="stats">
+              <div class="stat"><span class="stat-label">异常目标</span><span class="stat-value">3</span></div>
+              <div class="stat"><span class="stat-label">严重</span><span class="stat-value critical">1</span></div>
+              <div class="stat"><span class="stat-label">警告</span><span class="stat-value warning">2</span></div>
+            </div>
+          </header>
+          <div class="email-body">
+            <div class="meta-row">
+              <p class="meta-text"><strong>汇总时间</strong> 2026-12-31 09:00:00</p>
+              <p class="meta-text">Asia/Shanghai · UTC+08:00</p>
+            </div>
+            <p class="section-label">异常目标明细</p>
+
+            <div class="alert-card critical">
+              <div class="alert-head">
+                <div class="alert-host-wrap">
+                  <p class="alert-host">www.eallion.cn</p>
+                  <p class="alert-sub">SSL 证书监控</p>
+                </div>
+                <span class="badge critical">严重</span>
+              </div>
+              <div class="issue-list">
+                <div class="issue">
+                  <span class="issue-dot"></span>
+                  <span class="issue-detail"><span class="issue-label">SSL 证书</span><strong>红色紧急告警</strong>（≤3天）：剩余 2 天，到期 2027-01-02，颁发者 Let's Encrypt</span>
+                </div>
+                <div class="issue">
+                  <span class="issue-dot"></span>
+                  <span class="issue-detail"><span class="issue-label">证书变更</span>SSL 证书指纹变更：a1b2c3d4e5f6 → f6e5d4c3b2a1（原颁发者 Let's Encrypt）</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="alert-card warning">
+              <div class="alert-head">
+                <div class="alert-host-wrap">
+                  <p class="alert-host">api.example.com</p>
+                  <p class="alert-sub">SSL 证书监控</p>
+                </div>
+                <span class="badge warning">警告</span>
+              </div>
+              <div class="issue-list">
+                <div class="issue">
+                  <span class="issue-dot"></span>
+                  <span class="issue-detail"><span class="issue-label">SSL 证书</span><strong>检测失败</strong>：dial tcp 203.0.113.24:443: i/o timeout</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="alert-card warning">
+              <div class="alert-head">
+                <div class="alert-host-wrap">
+                  <p class="alert-host">example.com</p>
+                  <p class="alert-sub">域名注册监控</p>
+                </div>
+                <span class="badge warning">警告</span>
+              </div>
+              <div class="issue-list">
+                <div class="issue">
+                  <span class="issue-dot"></span>
+                  <span class="issue-detail"><span class="issue-label">域名注册</span><strong>15天临期提醒</strong>：剩余 12 天，到期 2027-01-12</span>
+                </div>
+              </div>
+            </div>
+
+            <hr class="divider" />
+            <div class="cta-wrap">
+              <a class="cta" href="https://argus.example.com" target="_blank" rel="noopener">打开监控面板</a>
+              <p class="cta-hint">查看所有监控目标与巡检详情</p>
+            </div>
+          </div>
+          <footer class="email-footer">
+            <p class="footer-brand">ARGUS</p>
+            <p class="footer-text">本邮件由 Argus 自动发送，请勿直接回复。<br />如需调整通知策略，请前往监控面板的系统设置。</p>
+          </footer>
+        </article>
+      </div>
+    </section>
+
+    <section class="variant" id="variant-single">
+      <p class="subject-line"><strong>邮件主题</strong><span>[Argus 告警] 监控目标 www.eallion.cn 状态异常</span></p>
+      <div class="email-wrap">
+        <article class="email" aria-label="单项告警邮件模板">
+          <header class="email-header">
+            <div class="brand-row">
+              <div class="brand">
+                <span class="brand-mark" aria-hidden="true">◎</span>
+                <div>
+                  <p class="brand-name">ARGUS</p>
+                  <p class="brand-sub">SSL 证书与域名监控</p>
+                </div>
+              </div>
+              <span class="status-pill">需要关注</span>
+            </div>
+            <p class="header-eyebrow">Alert · 实时告警</p>
+            <h2 class="header-title">监控目标 www.eallion.cn 状态异常</h2>
+            <p class="header-desc">检测到该目标存在需要处理的证书或域名异常，详情如下。</p>
+          </header>
+          <div class="email-body">
+            <div class="meta-row">
+              <p class="meta-text"><strong>目标</strong> www.eallion.cn</p>
+              <p class="meta-text">SSL 证书监控</p>
+            </div>
+            <p class="section-label">异常详情</p>
+
+            <div class="alert-card critical">
+              <div class="alert-head">
+                <div class="alert-host-wrap">
+                  <p class="alert-host">www.eallion.cn</p>
+                  <p class="alert-sub">实时巡检发现异常</p>
+                </div>
+                <span class="badge critical">严重</span>
+              </div>
+              <div class="issue-list">
+                <div class="issue">
+                  <span class="issue-dot"></span>
+                  <span class="issue-detail"><span class="issue-label">SSL 证书</span><strong>红色紧急告警</strong>（≤3天）：剩余 2 天，到期 2027-01-02，颁发者 Let's Encrypt</span>
+                </div>
+                <div class="issue">
+                  <span class="issue-dot"></span>
+                  <span class="issue-detail"><span class="issue-label">证书变更</span>SSL 证书指纹变更：a1b2c3d4e5f6 → f6e5d4c3b2a1（原颁发者 Let's Encrypt）</span>
+                </div>
+              </div>
+            </div>
+
+            <hr class="divider" />
+            <div class="cta-wrap">
+              <a class="cta" href="https://argus.example.com" target="_blank" rel="noopener">打开监控面板</a>
+              <p class="cta-hint">查看该目标的完整巡检记录</p>
+            </div>
+          </div>
+          <footer class="email-footer">
+            <p class="footer-brand">ARGUS</p>
+            <p class="footer-text">本邮件由 Argus 自动发送，请勿直接回复。<br />如需调整通知策略，请前往监控面板的系统设置。</p>
+          </footer>
+        </article>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      var buttons = document.querySelectorAll("[data-target]");
+      var variants = document.querySelectorAll(".variant");
+      buttons.forEach(function (button) {
+        button.addEventListener("click", function () {
+          var target = button.getAttribute("data-target");
+          buttons.forEach(function (item) {
+            item.setAttribute("aria-pressed", item === button ? "true" : "false");
+          });
+          variants.forEach(function (variant) {
+            variant.classList.toggle("active", variant.id === "variant-" + target);
+          });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

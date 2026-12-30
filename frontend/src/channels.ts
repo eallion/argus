@@ -63,7 +63,7 @@ export function emptyChannelForm(): ChannelFormState {
     pushplusToken: "",
     pushplusMethod: "POST",
     pushplusChannel: "wechat",
-    pushplusTemplate: "markdown",
+    pushplusTemplate: "html",
     pushplusTopic: "",
     pushplusOption: "",
     pushplusTo: "",
@@ -133,7 +133,7 @@ export function parseShoutrrrUrl(rawUrl: string): ParsedChannelInfo | null {
           token.length > 8 ? `${token.slice(0, 4)}...${token.slice(-4)}` : token;
         const method = (u.searchParams.get("method") || "POST").toUpperCase();
         const ch = u.searchParams.get("channel") || "wechat";
-        const tpl = u.searchParams.get("template") || "markdown";
+        const tpl = u.searchParams.get("template") || "html";
         desc = `渠道: ${ch} (${method}) · Token: ${tokenPreview} · 模板: ${tpl}`;
       } catch {
         desc = str;
@@ -272,7 +272,7 @@ export function buildChannelUrl(form: ChannelFormState): BuildChannelResult {
     const token = form.pushplusToken.trim();
     const method = (form.pushplusMethod || "POST").trim().toUpperCase();
     const channel = form.pushplusChannel.trim() || "wechat";
-    const template = form.pushplusTemplate.trim() || "markdown";
+    const template = form.pushplusTemplate.trim() || "html";
     const topic = form.pushplusTopic.trim();
     const option = form.pushplusOption.trim();
     const to = form.pushplusTo.trim();
@@ -285,7 +285,7 @@ export function buildChannelUrl(form: ChannelFormState): BuildChannelResult {
     if (channel && channel !== "wechat") {
       qParts.push(`channel=${encodeURIComponent(channel)}`);
     }
-    if (template && template !== "markdown") {
+    if (template && template !== "html") {
       qParts.push(`template=${encodeURIComponent(template)}`);
     }
     if (topic) qParts.push(`topic=${encodeURIComponent(topic)}`);
@@ -407,7 +407,7 @@ export function parseChannelToForm(rawUrl: string): {
       form.pushplusToken = token;
       form.pushplusMethod = (u.searchParams.get("method") || "POST").toUpperCase();
       form.pushplusChannel = u.searchParams.get("channel") || "wechat";
-      form.pushplusTemplate = u.searchParams.get("template") || "markdown";
+      form.pushplusTemplate = u.searchParams.get("template") || "html";
       form.pushplusTopic = u.searchParams.get("topic") || "";
       form.pushplusOption = u.searchParams.get("option") || "";
       form.pushplusTo = u.searchParams.get("to") || "";

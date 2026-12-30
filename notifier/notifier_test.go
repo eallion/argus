@@ -1,13 +1,21 @@
 package notifier
 
 import (
+	"bufio"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
+	"mime"
+	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/mail"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSendPushplus_POST(t *testing.T) {
@@ -96,8 +104,8 @@ func TestSendPushplus_GET(t *testing.T) {
 	if receivedQuery.Get("title") != "GET测试标题" {
 		t.Errorf("expected title 'GET测试标题', got '%s'", receivedQuery.Get("title"))
 	}
-	if receivedQuery.Get("content") != "GET消息正文" {
-		t.Errorf("expected content 'GET消息正文', got '%s'", receivedQuery.Get("content"))
+	if !strings.Contains(receivedQuery.Get("content"), "<!doctype html>") || !strings.Contains(receivedQuery.Get("content"), "GET消息正文") {
+		t.Errorf("expected HTML template content for template=html, got '%s'", receivedQuery.Get("content"))
 	}
 	if receivedQuery.Get("channel") != "app" {
 		t.Errorf("expected channel 'app', got '%s'", receivedQuery.Get("channel"))
@@ -186,8 +194,11 @@ func TestSendPushplusWebhook_IncludesTitleAndPathToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sendPushplusWebhook GET failed: %v", err)
 	}
-	if getQuery.Get("token") != "wh_tok_path" || getQuery.Get("title") != "Path Token 标题" || getQuery.Get("content") != "Path Token 正文" {
+	if getQuery.Get("token") != "wh_tok_path" || getQuery.Get("title") != "Path Token 标题" {
 		t.Errorf("unexpected GET query params: %v", getQuery)
+	}
+	if getQuery.Get("template") != "html" || !strings.Contains(getQuery.Get("content"), "<!doctype html>") || !strings.Contains(getQuery.Get("content"), "Path Token 正文") {
+		t.Errorf("expected default html template in GET query, got template=%q content=%q", getQuery.Get("template"), getQuery.Get("content"))
 	}
 }
 
@@ -337,5 +348,419 @@ func TestNormalizeSMTPURLNamedFrom(t *testing.T) {
 	q2 := u2.Query()
 	if q2.Get("from") != "other@example.com" || q2.Get("fromname") != "Existing" || q2.Get("subject") != "Fixed" {
 		t.Errorf("unexpected normalized query: %v", q2)
+	}
+}
+
+func TestRenderNotificationHTML_Summary(t *testing.T) {
+	items := []AggregatedAlertItem{
+		{Host: "www.eallion.cn", Messages: []string{"- SSL 证书 [红色紧急告警 (<=3天)]: 剩余 2 天 (到期: 2027-01-02, 颁发者: Let's Encrypt)"}, Severity: "critical"},
+		{Host: "example.com", Messages: []string{"- 域名注册 [15天临期提醒]: 剩余 12 天 (到期: 2027-01-12)"}, Severity: "warning"},
+	}
+	title, body, _ := FormatSummary(items, "09:00", time.FixedZone("CST", 8*3600))
+	body = "监控面板: https://argus.example.com\n\n" + body
+	html := renderNotificationHTML(title, body)
+
+	for _, want := range []string{
+		"<!doctype html>",
+		"检测到 2 项域名 / 证书异常",
+		"www.eallion.cn",
+		"example.com",
+		`<span class="stat-value">2</span>`,
+		"红色紧急告警",
+		"15天临期提醒",
+		`href="https://argus.example.com"`,
+		"打开监控面板",
+		"SSL 证书监控",
+		"域名注册监控",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("summary HTML missing %q", want)
+		}
+	}
+	if strings.Contains(html, "监控面板: https://argus.example.com") {
+		t.Errorf("panel URL prefix should be extracted instead of shown verbatim")
+	}
+}
+
+func TestRenderNotificationHTML_SingleAlertAndEscaping(t *testing.T) {
+	body := "目标: <script>alert(1)</script>\n- SSL 证书 [检测失败]: <img src=x onerror=alert(1)>"
+	html := renderNotificationHTML("[Argus 告警] 监控目标 www.eallion.cn 状态异常", body)
+	if strings.Contains(html, "<script>") || strings.Contains(html, "<img src=x") {
+		t.Errorf("unescaped dynamic content found in HTML")
+	}
+	for _, want := range []string{
+		"&lt;script&gt;alert(1)&lt;/script&gt;",
+		"&lt;img src=x onerror=alert(1)&gt;",
+		"SSL 证书监控",
+		"检测失败",
+		"警告",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("single HTML missing %q", want)
+		}
+	}
+}
+
+func TestRenderNotificationHTML_TestMessage(t *testing.T) {
+	body := "监控面板: https://argus.example.com\n\n这是一条来自 Argus 的测试通知。\n发送时间: 2026-12-31 10:00:00\n如果您收到此消息，说明此告警渠道配置有效。"
+	html := renderNotificationHTML("[Argus 测试通知] 监控告警链路测试", body)
+	for _, want := range []string{"测试通知", "监控告警链路测试", "2026-12-31 10:00:00", "如果您收到此消息", "打开监控面板", "https://argus.example.com"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("test HTML missing %q", want)
+		}
+	}
+}
+
+func TestRenderNotificationHTML_GenericFallback(t *testing.T) {
+	html := renderNotificationHTML("系统维护通知", "第一行\n第二行")
+	if !strings.Contains(html, "系统维护通知") || !strings.Contains(html, "第一行<br />第二行") {
+		t.Errorf("generic HTML missing expected content")
+	}
+	if strings.Contains(html, "打开监控面板") {
+		t.Errorf("generic HTML without panel URL should not render CTA")
+	}
+}
+
+func TestSendPushplus_DefaultHTMLTemplate(t *testing.T) {
+	var payload pushplusPayload
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":200,"msg":"ok"}`))
+	}))
+	defer server.Close()
+
+	u, _ := url.Parse(server.URL)
+	n := New(Config{})
+	err := n.SendSingle("pushplus://"+u.Host+"/tok_default", "[Argus 告警] 监控目标 a.com 状态异常", "目标: a.com\n- SSL 证书 [检测失败]: timeout")
+	if err != nil {
+		t.Fatalf("SendSingle failed: %v", err)
+	}
+	if payload.Template != "html" {
+		t.Errorf("default template = %q, want html", payload.Template)
+	}
+	if !strings.HasPrefix(payload.Content, "<!doctype html>") || !strings.Contains(payload.Content, "a.com") {
+		t.Errorf("expected rendered HTML content, got %q", payload.Content[:minTest(80, len(payload.Content))])
+	}
+}
+
+func minTest(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func TestSendApprise_UsesHTMLTemplate(t *testing.T) {
+	var payload map[string]interface{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	n := New(Config{
+		PanelURL: "https://argus.example.com",
+		Apprise: AppriseConfig{
+			Enabled: true,
+			APIURL:  server.URL,
+			URLs:    []string{"json://localhost"},
+		},
+	})
+	err := n.Send("[Argus 告警] 监控目标 www.eallion.cn 状态异常",
+		"目标: www.eallion.cn\n- SSL 证书 [检测失败]: timeout")
+	if err != nil {
+		t.Fatalf("Send failed: %v", err)
+	}
+	if payload["format"] != "html" {
+		t.Errorf("apprise format = %v, want html", payload["format"])
+	}
+	body, _ := payload["body"].(string)
+	if !strings.Contains(body, "<!doctype html>") || !strings.Contains(body, "www.eallion.cn") || !strings.Contains(body, "https://argus.example.com") {
+		t.Errorf("apprise body is not rendered HTML template: %q", body)
+	}
+	if payload["title"] != "[Argus 告警] 监控目标 www.eallion.cn 状态异常" {
+		t.Errorf("apprise title changed: %v", payload["title"])
+	}
+}
+
+func TestParseSMTPOptions_DefaultsAndOverrides(t *testing.T) {
+	opts, err := parseSMTPOptions("smtp://user:pass@smtp.example.com:587/?from=%27Argus%20%E5%91%8A%E8%AD%A6%27%20%3Calert%40example.com%3E&to=a%40example.com,b%40example.com&usehtml=no", "")
+	if err != nil {
+		t.Fatalf("parseSMTPOptions failed: %v", err)
+	}
+	if opts.Host != "smtp.example.com" || opts.Port != 587 {
+		t.Errorf("unexpected host/port: %s:%d", opts.Host, opts.Port)
+	}
+	if opts.Username != "user" || opts.Password != "pass" {
+		t.Errorf("unexpected credentials: %s/%s", opts.Username, opts.Password)
+	}
+	if opts.FromAddress != "alert@example.com" || opts.FromName != "Argus 告警" {
+		t.Errorf("unexpected from: %q <%s>", opts.FromName, opts.FromAddress)
+	}
+	if len(opts.ToAddresses) != 2 || opts.ToAddresses[0] != "a@example.com" || opts.ToAddresses[1] != "b@example.com" {
+		t.Errorf("unexpected recipients: %v", opts.ToAddresses)
+	}
+	if opts.UseHTML {
+		t.Errorf("usehtml=no should disable HTML template")
+	}
+	if !opts.UseStartTLS {
+		t.Errorf("StartTLS should default to enabled")
+	}
+
+	opts2, err := parseSMTPOptions("smtps://smtp.example.com/?from=a@example.com&to=b@example.com", "默认主题")
+	if err != nil {
+		t.Fatalf("parseSMTPOptions smtps failed: %v", err)
+	}
+	if opts2.Port != 465 || opts2.Encryption != "implicittls" {
+		t.Errorf("smtps defaults wrong: port=%d encryption=%s", opts2.Port, opts2.Encryption)
+	}
+	if opts2.Subject != "默认主题" || !opts2.UseHTML {
+		t.Errorf("unexpected defaults: subject=%q usehtml=%v", opts2.Subject, opts2.UseHTML)
+	}
+}
+
+func TestBuildSMTPMessage_MultipartAlternative(t *testing.T) {
+	opts := &smtpOptions{
+		Host:        "smtp.example.com",
+		FromAddress: "alert@example.com",
+		FromName:    "Argus 告警",
+		ToAddresses: []string{"admin@example.com"},
+		Subject:     "测试标题",
+	}
+	plain := "纯文本兜底内容"
+	html := "<!doctype html><html><body>HTML 模板内容</body></html>"
+	msg, err := buildSMTPMessage(opts, plain, html)
+	if err != nil {
+		t.Fatalf("buildSMTPMessage failed: %v", err)
+	}
+	parsed, err := mail.ReadMessage(strings.NewReader(string(msg)))
+	if err != nil {
+		t.Fatalf("mail.ReadMessage failed: %v", err)
+	}
+	if parsed.Header.Get("Subject") == "测试标题" {
+		t.Errorf("non-ASCII subject should be MIME encoded")
+	}
+	mediaType, params, err := mime.ParseMediaType(parsed.Header.Get("Content-Type"))
+	if err != nil || mediaType != "multipart/alternative" {
+		t.Fatalf("content type = %q (%v), want multipart/alternative", mediaType, err)
+	}
+	reader := multipart.NewReader(parsed.Body, params["boundary"])
+	gotTypes := map[string]string{}
+	for {
+		part, err := reader.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("NextPart failed: %v", err)
+		}
+		ct, _, _ := mime.ParseMediaType(part.Header.Get("Content-Type"))
+		if part.Header.Get("Content-Transfer-Encoding") != "base64" {
+			t.Errorf("part %s should be base64 encoded", ct)
+		}
+		raw, _ := io.ReadAll(base64.NewDecoder(base64.StdEncoding, part))
+		gotTypes[ct] = string(raw)
+	}
+	if !strings.Contains(gotTypes["text/plain"], "纯文本兜底内容") {
+		t.Errorf("plain part missing fallback content: %q", gotTypes["text/plain"])
+	}
+	if !strings.Contains(gotTypes["text/html"], "<!doctype html>") || !strings.Contains(gotTypes["text/html"], "HTML 模板内容") {
+		t.Errorf("html part missing template content: %q", gotTypes["text/html"])
+	}
+}
+
+func TestBuildSMTPMessage_PlainOnly(t *testing.T) {
+	opts := &smtpOptions{
+		Host:        "smtp.example.com",
+		FromAddress: "alert@example.com",
+		ToAddresses: []string{"admin@example.com"},
+		Subject:     "Plain",
+	}
+	msg, err := buildSMTPMessage(opts, "纯文本正文", "")
+	if err != nil {
+		t.Fatalf("buildSMTPMessage failed: %v", err)
+	}
+	if strings.Contains(string(msg), "multipart/alternative") {
+		t.Errorf("plain-only message should not be multipart")
+	}
+	parsed, err := mail.ReadMessage(strings.NewReader(string(msg)))
+	if err != nil {
+		t.Fatalf("mail.ReadMessage failed: %v", err)
+	}
+	raw, _ := io.ReadAll(base64.NewDecoder(base64.StdEncoding, parsed.Body))
+	if !strings.Contains(string(raw), "纯文本正文") {
+		t.Errorf("plain body missing content: %q", string(raw))
+	}
+}
+
+type fakeSMTP struct {
+	addr     string
+	messages chan string
+	close    func()
+}
+
+func startFakeSMTP(t *testing.T) *fakeSMTP {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen failed: %v", err)
+	}
+	messages := make(chan string, 4)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				r := bufio.NewReader(c)
+				w := bufio.NewWriter(c)
+				write := func(line string) {
+					_, _ = w.WriteString(line + "\r\n")
+					_ = w.Flush()
+				}
+				write("220 localhost ESMTP")
+				var data strings.Builder
+				inData := false
+				for {
+					line, err := r.ReadString('\n')
+					if err != nil {
+						return
+					}
+					if inData {
+						if strings.TrimRight(line, "\r\n") == "." {
+							messages <- data.String()
+							data.Reset()
+							inData = false
+							write("250 OK")
+							continue
+						}
+						data.WriteString(line)
+						continue
+					}
+					upper := strings.ToUpper(strings.TrimSpace(line))
+					switch {
+					case strings.HasPrefix(upper, "EHLO"):
+						write("250-localhost")
+						write("250 OK")
+					case strings.HasPrefix(upper, "HELO"):
+						write("250 OK")
+					case strings.HasPrefix(upper, "MAIL FROM"):
+						write("250 OK")
+					case strings.HasPrefix(upper, "RCPT TO"):
+						write("250 OK")
+					case upper == "DATA":
+						inData = true
+						write("354 End data with <CR><LF>.<CR><LF>")
+					case upper == "QUIT":
+						write("221 Bye")
+						return
+					default:
+						write("250 OK")
+					}
+				}
+			}(conn)
+		}
+	}()
+	return &fakeSMTP{
+		addr:     ln.Addr().String(),
+		messages: messages,
+		close: func() {
+			_ = ln.Close()
+			<-done
+		},
+	}
+}
+
+func TestSendSMTP_HTMLTemplateOverFakeServer(t *testing.T) {
+	srv := startFakeSMTP(t)
+	defer srv.close()
+
+	q := url.Values{}
+	q.Set("from", "'Argus 告警' <alert@example.com>")
+	q.Set("to", "admin@example.com")
+	rawURL := fmt.Sprintf("smtp://%s/?%s", srv.addr, q.Encode())
+
+	n := New(Config{PanelURL: "https://argus.example.com"})
+	err := n.SendSingle(rawURL, "[Argus 告警] 监控目标 www.eallion.cn 状态异常",
+		"监控面板: https://argus.example.com\n\n目标: www.eallion.cn\n- SSL 证书 [红色紧急告警 (<=3天)]: 剩余 2 天")
+	if err != nil {
+		t.Fatalf("SendSingle SMTP failed: %v", err)
+	}
+
+	var message string
+	select {
+	case message = <-srv.messages:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for SMTP message")
+	}
+	if !strings.Contains(message, "multipart/alternative") {
+		t.Fatalf("expected multipart/alternative message")
+	}
+	parsed, err := mail.ReadMessage(strings.NewReader(message))
+	if err != nil {
+		t.Fatalf("mail.ReadMessage failed: %v", err)
+	}
+	mediaType, params, _ := mime.ParseMediaType(parsed.Header.Get("Content-Type"))
+	if mediaType != "multipart/alternative" {
+		t.Fatalf("content type = %q", mediaType)
+	}
+	reader := multipart.NewReader(parsed.Body, params["boundary"])
+	parts := map[string]string{}
+	for {
+		part, err := reader.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("NextPart failed: %v", err)
+		}
+		ct, _, _ := mime.ParseMediaType(part.Header.Get("Content-Type"))
+		raw, _ := io.ReadAll(base64.NewDecoder(base64.StdEncoding, part))
+		parts[ct] = string(raw)
+	}
+	if !strings.Contains(parts["text/plain"], "目标: www.eallion.cn") {
+		t.Errorf("plain fallback missing alert body: %q", parts["text/plain"])
+	}
+	if !strings.Contains(parts["text/html"], "<!doctype html>") || !strings.Contains(parts["text/html"], "www.eallion.cn") || !strings.Contains(parts["text/html"], "打开监控面板") {
+		t.Errorf("html part missing template: %q", parts["text/html"])
+	}
+}
+
+func TestSendSMTP_UseHTMLNoFallsBackToPlain(t *testing.T) {
+	srv := startFakeSMTP(t)
+	defer srv.close()
+
+	q := url.Values{}
+	q.Set("from", "alert@example.com")
+	q.Set("to", "admin@example.com")
+	q.Set("usehtml", "no")
+	rawURL := fmt.Sprintf("smtp://%s/?%s", srv.addr, q.Encode())
+
+	n := New(Config{})
+	err := n.SendSingle(rawURL, "纯文本主题", "纯文本正文")
+	if err != nil {
+		t.Fatalf("SendSingle SMTP plain failed: %v", err)
+	}
+	var message string
+	select {
+	case message = <-srv.messages:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for SMTP message")
+	}
+	if strings.Contains(message, "multipart/alternative") || strings.Contains(message, "text/html") {
+		t.Errorf("usehtml=no should send plain text only")
+	}
+	parsed, err := mail.ReadMessage(strings.NewReader(message))
+	if err != nil {
+		t.Fatalf("mail.ReadMessage failed: %v", err)
+	}
+	raw, _ := io.ReadAll(base64.NewDecoder(base64.StdEncoding, parsed.Body))
+	if !strings.Contains(string(raw), "纯文本主题") || !strings.Contains(string(raw), "纯文本正文") {
+		t.Errorf("plain body missing title/content: %q", string(raw))
 	}
 }

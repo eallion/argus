@@ -8,6 +8,8 @@ import {
   Select,
 } from "@cloudflare/kumo";
 import {
+  CaretDown,
+  CaretUp,
   PencilSimple,
   Play,
   Plus,
@@ -91,6 +93,7 @@ export function ChannelsPanel({
   const [form, setForm] = useState<ChannelFormState>(() => emptyChannelForm());
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [testingIndex, setTestingIndex] = useState<number | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
 
   const update = (patch: Partial<ChannelFormState>) =>
     setForm((prev) => ({ ...prev, ...patch }));
@@ -98,6 +101,7 @@ export function ChannelsPanel({
   const resetForm = () => {
     setEditingIndex(null);
     setForm((prev) => ({ ...emptyChannelForm(), type: prev.type }));
+    setAddOpen(false);
   };
 
   const handleAdd = () => {
@@ -114,6 +118,7 @@ export function ChannelsPanel({
       toast("通知渠道配置修改已保存", "success");
       setEditingIndex(null);
       setForm((prev) => ({ ...emptyChannelForm(), type: prev.type }));
+      setAddOpen(false);
     } else {
       onChange([...channels, url]);
       toast("已添加通知渠道配置", "success");
@@ -127,6 +132,7 @@ export function ChannelsPanel({
     const parsed = parseChannelToForm(raw);
     setForm(parsed.form);
     setEditingIndex(index);
+    setAddOpen(true);
   };
 
   const handleRemove = async (index: number) => {
@@ -244,13 +250,23 @@ export function ChannelsPanel({
         )}
       </div>
 
-      <div className="rounded-xl border border-kumo-line bg-kumo-elevated p-4">
-        <h4 className="mb-3 text-sm font-semibold text-kumo-strong">
-          添加新通知渠道
-        </h4>
+      <div className="rounded-xl border border-kumo-line bg-kumo-elevated">
+        <button
+          type="button"
+          onClick={() => setAddOpen((v) => !v)}
+          aria-expanded={addOpen}
+          className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left"
+        >
+          <span className="text-sm font-semibold text-kumo-strong">
+            添加新通知渠道
+          </span>
+          {addOpen ? <CaretUp size={16} /> : <CaretDown size={16} />}
+        </button>
+        {addOpen && (
+          <div className="border-t border-kumo-line px-4 pb-4 pt-3">
         <Select
           label="选择通知类型"
-          className="w-full sm:max-w-md"
+          className="w-full"
           value={form.type}
           onValueChange={(v) =>
             update({ type: (v ?? "telegram") as ChannelType })
@@ -260,7 +276,7 @@ export function ChannelsPanel({
 
         <div className="mt-4 flex flex-col gap-4">
           {form.type === "telegram" && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-4">
               <Input
                 label="Bot Token"
                 placeholder="例如: 123456:ABC-DEF1234ghIkl..."
@@ -277,7 +293,7 @@ export function ChannelsPanel({
           )}
 
           {form.type === "bark" && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-4">
               <Input
                 label="Device Key (设备密钥)"
                 placeholder="在 Bark App 中获取的 Device Key"
@@ -313,7 +329,7 @@ export function ChannelsPanel({
           )}
 
           {form.type === "smtp" && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-4">
               <Input
                 label="SMTP 服务器"
                 placeholder="例如: smtp.example.com"
@@ -352,19 +368,17 @@ export function ChannelsPanel({
                 value={form.smtpTo}
                 onChange={(e) => update({ smtpTo: e.target.value })}
               />
-              <div className="sm:col-span-2">
-                <Input
-                  label="邮件主题 (可选)"
-                  placeholder="留空则自动使用通知标题，例如: [Argus 监控告警]"
-                  value={form.smtpSubject}
-                  onChange={(e) => update({ smtpSubject: e.target.value })}
-                />
-              </div>
+              <Input
+                label="邮件主题 (可选)"
+                placeholder="留空则自动使用通知标题，例如: [Argus 监控告警]"
+                value={form.smtpSubject}
+                onChange={(e) => update({ smtpSubject: e.target.value })}
+              />
             </div>
           )}
 
           {form.type === "ntfy" && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-4">
               <Input
                 label="订阅 Topic 主题名"
                 placeholder="例如: my_ssl_alerts"
@@ -381,7 +395,7 @@ export function ChannelsPanel({
           )}
 
           {form.type === "gotify" && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-4">
               <Input
                 label="Gotify 服务器地址 (支持带端口，例如 gotify.example.com 或 192.168.1.100:8080)"
                 placeholder="例如: gotify.example.com"
@@ -394,15 +408,13 @@ export function ChannelsPanel({
                 value={form.gotifyToken}
                 onChange={(e) => update({ gotifyToken: e.target.value })}
               />
-              <div className="sm:col-span-2">
-                <Checkbox
-                  label="使用 HTTPS 安全连接 (若为本地局域网纯 HTTP 部署，请取消勾选)"
-                  checked={form.gotifyTls}
-                  onCheckedChange={(checked) =>
-                    update({ gotifyTls: !!checked })
-                  }
-                />
-              </div>
+              <Checkbox
+                label="使用 HTTPS 安全连接 (若为本地局域网纯 HTTP 部署，请取消勾选)"
+                checked={form.gotifyTls}
+                onCheckedChange={(checked) =>
+                  update({ gotifyTls: !!checked })
+                }
+              />
             </div>
           )}
 
@@ -417,7 +429,7 @@ export function ChannelsPanel({
           )}
 
           {form.type === "pushplus" && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-4">
               <Input
                 label="用户 Token (必填)"
                 placeholder="PushPlus 个人中心获取的 token"
@@ -429,7 +441,7 @@ export function ChannelsPanel({
                 value={form.pushplusMethod}
                 onValueChange={(v) => update({ pushplusMethod: v ?? "POST" })}
                 items={{
-                  POST: "POST (推荐，支持完整 Markdown)",
+                  POST: "POST (推荐，支持完整模板)",
                   GET: "GET (URL 参数提交)",
                 }}
               />
@@ -458,11 +470,11 @@ export function ChannelsPanel({
                 label="消息模板 (Template)"
                 value={form.pushplusTemplate}
                 onValueChange={(v) =>
-                  update({ pushplusTemplate: v ?? "markdown" })
+                  update({ pushplusTemplate: v ?? "html" })
                 }
                 items={{
-                  markdown: "Markdown (格式化文本，推荐)",
-                  html: "HTML (富文本排版)",
+                  markdown: "Markdown (格式化文本)",
+                  html: "HTML (使用 Argus 通知模板，推荐)",
                   txt: "纯文本 (TXT)",
                   json: "JSON",
                 }}
@@ -520,6 +532,8 @@ export function ChannelsPanel({
             </Button>
           )}
         </div>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -18,7 +18,7 @@ func TestCheckDomain_PreservesCertInfoOnErrorAndRecordsHistory(t *testing.T) {
 	defer database.Close()
 	_ = database.SetSetting("timeout", "1s")
 
-	dom, err := database.AddDomain("127.0.0.1", "1", true, false, false, "", false, false, "")
+	dom, err := database.AddDomain("closed-port.example.invalid", "1", true, false, false, "", false, false, "")
 	if err != nil {
 		t.Fatalf("AddDomain: %v", err)
 	}

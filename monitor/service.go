@@ -113,9 +113,9 @@ func (s *Service) checkDomain(ctx context.Context, dom *db.Domain) (*db.Domain, 
 	started := time.Now()
 	s.metrics.ChecksTotal.Add(1)
 
-	// DNS control records such as _acme-challenge CNAME or wildcard entries are not
-	// valid HTTP/SSL probe targets; mark them skipped instead of reporting a failed check.
-	if strings.ContainsAny(dom.Host, "_*") {
+	// Record-only / non-web targets (private resolution, auth/verification records,
+	// SMTP/mail hosts and non-web CNAME links) are skipped without probing.
+	if skip, reason := classifySkippedTarget(ctx, dom); skip {
 		err := s.db.UpdateDomainCheckResultWithCert(
 			dom.ID, 0, nil, "", "skipped", "", "", "", "",
 			false, nil, "", "", "",
@@ -126,6 +126,8 @@ func (s *Service) checkDomain(ctx context.Context, dom *db.Domain) (*db.Domain, 
 			return nil, err
 		}
 		_ = s.db.AddCheckHistory(dom.ID, "skipped", 0, "skipped", 0, time.Since(started).Milliseconds())
+		_ = s.db.DeletePendingAlerts([]string{dom.Host})
+		log.Printf("[Argus] 目标 %s %s", dom.Host, reason)
 		updated, _ := s.db.GetDomainByID(dom.ID)
 		s.broadcast("domain_updated", map[string]interface{}{"id": dom.ID, "host": dom.Host})
 		return updated, nil
@@ -226,6 +228,19 @@ func (s *Service) checkDomain(ctx context.Context, dom *db.Domain) (*db.Domain, 
 
 	if dom.CheckDomain {
 		dRes := checker.CheckDomain(dom.Host, timeout)
+		for attempt := 1; attempt <= maxTransientRetries && dRes.Error != nil && ctx.Err() == nil && isTransientCheckError(dRes.Error); attempt++ {
+			timer := time.NewTimer(transientRetryDelay(attempt))
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				attempt = maxTransientRetries
+			case <-timer.C:
+			}
+			if ctx.Err() != nil {
+				break
+			}
+			dRes = checker.CheckDomain(dom.Host, timeout)
+		}
 		if dRes.Error != nil {
 			if dom.DomainExpiresAt != nil && !dom.DomainExpiresAt.IsZero() {
 				domainExpiresAt = dom.DomainExpiresAt

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"argus/checker"
@@ -422,12 +423,108 @@ func (s *Service) processDomainAlert(ctx context.Context, updated *db.Domain) {
 	}
 
 	if !shouldNotifySSL && !shouldNotifyDomain {
+		// A target that recovered back to healthy/skipped should not remain in the
+		// batch outbox; otherwise stale failures are emailed at the next batch time.
+		if targetRecoveredForPending(updated) {
+			_ = s.db.DeletePendingAlerts([]string{updated.Host})
+		}
 		return
 	}
 	level, messages := s.extractTargetAlertMessages(updated, shouldNotifySSL, sslTierLabel, shouldNotifyDomain, domainTierLabel)
 	if len(messages) > 0 {
 		s.dispatchTargetAlert(updated, level, messages)
 	}
+}
+
+// targetRecoveredForPending reports whether all enabled checks are back to a
+// non-alerting healthy/skipped state, meaning queued failure notices are stale.
+func targetRecoveredForPending(d *db.Domain) bool {
+	if d == nil {
+		return false
+	}
+	if d.CheckSSL && d.SSLStatus != "healthy" && d.SSLStatus != "skipped" {
+		return false
+	}
+	if d.CheckDomain && d.DomainStatus != "healthy" && d.DomainStatus != "skipped" {
+		return false
+	}
+	return true
+}
+
+// pendingAlertNeedsRecheck reports whether a queued item contains a check failure
+// that should be revalidated before the batch email is sent.
+func pendingAlertNeedsRecheck(item db.PendingAlert) bool {
+	for _, msg := range item.Messages {
+		if strings.Contains(msg, "检测失败") || strings.Contains(msg, "查询失败") {
+			return true
+		}
+	}
+	return false
+}
+
+// revalidatePendingErrorAlerts rechecks queued failure alerts with bounded
+// concurrency and a short per-target timeout. Recovered targets are removed from
+// the pending queue by processDomainAlert; still-failing targets keep their queue
+// item (updated with fresh details when the daily rule allows a new alert).
+func (s *Service) revalidatePendingErrorAlerts(items []db.PendingAlert, byHost map[string]*db.Domain) {
+	if s.db.GetSetting("notification_mode", "realtime") != "batch" {
+		return
+	}
+	seen := make(map[int64]bool)
+	var targets []*db.Domain
+	for _, item := range items {
+		if !pendingAlertNeedsRecheck(item) {
+			continue
+		}
+		dom := byHost[strings.ToLower(item.Host)]
+		if dom == nil || dom.SyncPendingDelete || seen[dom.ID] {
+			continue
+		}
+		if isInternalTarget(context.Background(), dom) {
+			continue
+		}
+		seen[dom.ID] = true
+		targets = append(targets, dom)
+	}
+	if len(targets) == 0 {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	sem := make(chan struct{}, 6)
+	var wg sync.WaitGroup
+	for _, dom := range targets {
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		go func(d *db.Domain) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
+			}
+			// Spread rechecks slightly instead of issuing a simultaneous burst.
+			delay := time.Duration(hashHost(d.Host)%600) * time.Millisecond
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(delay):
+			}
+			checkCtx, checkCancel := context.WithTimeout(ctx, 4*time.Second)
+			defer checkCancel()
+			target := *d
+			updated, err := s.CheckDomain(checkCtx, &target)
+			if err != nil || updated == nil {
+				return
+			}
+			s.processDomainAlert(checkCtx, updated)
+		}(dom)
+	}
+	wg.Wait()
 }
 
 // CheckAndAlert checks one domain and runs the alert pipeline.
@@ -464,25 +561,51 @@ func (s *Service) FlushAggregated() (int, error) {
 	for i := range allDomains {
 		byHost[strings.ToLower(allDomains[i].Host)] = &allDomains[i]
 	}
-	hosts := make([]string, 0, len(items))
-	valid := make([]db.PendingAlert, 0, len(items))
+	filterPending := func(list []db.PendingAlert, domainMap map[string]*db.Domain) ([]db.PendingAlert, []string) {
+		valid := make([]db.PendingAlert, 0, len(list))
+		var skipped []string
+		for _, item := range list {
+			dom := domainMap[strings.ToLower(item.Host)]
+			hasPrivateMessage := false
+			for _, msg := range item.Messages {
+				if hostinfo.ContainsPrivateIP(msg) {
+					hasPrivateMessage = true
+					break
+				}
+			}
+			if hasPrivateMessage || isInternalTarget(context.Background(), dom) || hostinfo.IsPrivateHost(context.Background(), item.Host) {
+				log.Printf("[Argus] 待合并告警 %s 解析为内网地址，已跳过", item.Host)
+				skipped = append(skipped, item.Host)
+				continue
+			}
+			valid = append(valid, item)
+		}
+		return valid, skipped
+	}
+	items, skippedHosts := filterPending(items, byHost)
+
+	// Before sending a batch summary, recheck queued "detection failed" items so
+	// transient failures that already recovered are dropped instead of emailed.
+	if len(items) > 0 {
+		s.revalidatePendingErrorAlerts(items, byHost)
+		reloaded, loadErr := s.db.ListPendingAlerts()
+		if loadErr == nil {
+			allDomains, _ = s.db.GetAllDomains()
+			byHost = make(map[string]*db.Domain, len(allDomains))
+			for i := range allDomains {
+				byHost[strings.ToLower(allDomains[i].Host)] = &allDomains[i]
+			}
+			var extraSkipped []string
+			items, extraSkipped = filterPending(reloaded, byHost)
+			skippedHosts = append(skippedHosts, extraSkipped...)
+		}
+	}
+
+	hosts := make([]string, 0, len(items)+len(skippedHosts))
 	for _, item := range items {
 		hosts = append(hosts, item.Host)
-		dom := byHost[strings.ToLower(item.Host)]
-		hasPrivateMessage := false
-		for _, msg := range item.Messages {
-			if hostinfo.ContainsPrivateIP(msg) {
-				hasPrivateMessage = true
-				break
-			}
-		}
-		if hasPrivateMessage || isInternalTarget(context.Background(), dom) || hostinfo.IsPrivateHost(context.Background(), item.Host) {
-			log.Printf("[Argus] 待合并告警 %s 解析为内网地址，已跳过", item.Host)
-			continue
-		}
-		valid = append(valid, item)
 	}
-	items = valid
+	hosts = append(hosts, skippedHosts...)
 	if len(items) == 0 {
 		_ = s.db.DeletePendingAlerts(hosts)
 		return 0, nil

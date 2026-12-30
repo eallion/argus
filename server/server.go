@@ -2511,12 +2511,19 @@ func (s *Server) executeDNSSync(
 		return finishFailed(fmt.Errorf("从 DNS API 拉取解析失败: %w", err))
 	}
 
-	// 1. Extract unique A/AAAA/CNAME hostnames.
+	// 1. Extract unique A/AAAA/CNAME hostnames and CNAME targets for non-web classification.
 	var rawNames []string
 	seen := make(map[string]bool)
+	cnameTargets := make(map[string]string)
 	for _, rec := range records {
 		norm := dns_provider.NormalizeDomainName(rec.Name, normApex)
-		if dns_provider.IsMonitorableHostname(norm) && !seen[norm] {
+		if !dns_provider.IsMonitorableHostname(norm) {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(rec.Type), "CNAME") {
+			cnameTargets[norm] = strings.TrimRight(strings.ToLower(strings.TrimSpace(rec.Value)), ".")
+		}
+		if !seen[norm] {
 			seen[norm] = true
 			rawNames = append(rawNames, norm)
 		}
@@ -2614,7 +2621,12 @@ func (s *Server) executeDNSSync(
 				restoreIDs = append(restoreIDs, dom.ID)
 				restoredDomains = append(restoredDomains, dom.Host)
 			}
-			if !checker.IsApexDomain(dom.Host) && dom.CheckDomain {
+			// Auth/mail/non-web records are kept as record-only targets.
+			if dns_provider.ShouldSkipDetection(dom.Host, cnameTargets[hLower]) {
+				if dom.CheckSSL || dom.CheckDomain {
+					_ = s.db.UpdateDomainCheckFlags(dom.ID, false, false)
+				}
+			} else if !checker.IsApexDomain(dom.Host) && dom.CheckDomain {
 				_ = s.db.UpdateDomainCheckDomain(dom.ID, false)
 			}
 			continue
@@ -2705,11 +2717,17 @@ func (s *Server) executeDNSSync(
 	var items []db.DomainImportItem
 	for _, dom := range allowed {
 		isApex := checker.IsApexDomain(dom)
+		domCheckSSL := bCheckSSL
 		domCheckDomain := isApex && checkDomain
+		if dns_provider.ShouldSkipDetection(dom, cnameTargets[dom]) {
+			domCheckSSL = false
+			domCheckDomain = false
+		}
+		sslFlag := domCheckSSL
 		items = append(items, db.DomainImportItem{
 			Host:         dom,
 			Port:         port,
-			CheckSSL:     &bCheckSSL,
+			CheckSSL:     &sslFlag,
 			CheckDomain:  domCheckDomain,
 			Source:       "dns_sync",
 			SyncConfigID: syncConfigID,
@@ -2981,19 +2999,21 @@ func (s *Server) RunApexCheckAndSync(apex string) (*ApexCheckResult, error) {
 		return result, nil
 	}
 
-	// 3. 并发发起巡检
+	// 3. 并发发起巡检（限制并发并随机错峰，避免同一时刻集中探测）
 	var wg sync.WaitGroup
-	sem := make(chan struct{}, 8)
-	for _, target := range apexTargets {
+	sem := make(chan struct{}, 6)
+	for i, target := range apexTargets {
 		wg.Add(1)
-		go func(d db.Domain) {
+		go func(idx int, d db.Domain) {
 			defer wg.Done()
+			jitter := time.Duration(50+((time.Now().UnixNano()+int64(idx)*7919)%2950)) * time.Millisecond
+			time.Sleep(jitter)
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			if s.checkSingle != nil {
 				_, _ = s.checkSingle(&d)
 			}
-		}(target)
+		}(i, target)
 	}
 	wg.Wait()
 

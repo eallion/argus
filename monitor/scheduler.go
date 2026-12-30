@@ -59,7 +59,7 @@ func (s *Service) RunAllChecks(ctx context.Context) {
 					return
 				}
 				// Jitter before starting the check, outside the concurrency gate.
-				jitter := time.Duration(50+(time.Now().UnixNano()%1150)) * time.Millisecond
+				jitter := time.Duration(100+(time.Now().UnixNano()%2900)) * time.Millisecond
 				select {
 				case <-ctx.Done():
 					return
@@ -149,6 +149,16 @@ func (s *Service) StartScheduler(ctx context.Context, hooks SchedulerHooks) {
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
+			// Spread targets that share the same cron/default trigger so they do
+			// not all dial at exactly the same moment.
+			jitter := time.Duration(50+hashHost(target.Host)%2950) * time.Millisecond
+			timer := time.NewTimer(jitter)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
 			if _, err := s.CheckAndAlert(ctx, &target); err != nil && ctx.Err() == nil {
 				log.Printf("[Argus] Error checking %s: %v", target.Host, err)
 			}

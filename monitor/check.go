@@ -24,6 +24,21 @@ type nodeAggregate struct {
 
 func (s *Service) checkSSL(ctx context.Context, sniHost, connectAddr, port string, timeout time.Duration, maxTier int) checker.SSLResult {
 	res := checker.CheckSSLWithSNIContext(ctx, sniHost, connectAddr, port, timeout)
+	// Retry transient DNS/network/TLS transport failures a bounded number of times
+	// with jittered backoff before recording a failed check or queueing an alert.
+	for attempt := 1; attempt <= maxTransientRetries; attempt++ {
+		if res.Error == nil || ctx.Err() != nil || !isTransientCheckError(res.Error) {
+			break
+		}
+		timer := time.NewTimer(transientRetryDelay(attempt))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return res
+		case <-timer.C:
+		}
+		res = checker.CheckSSLWithSNIContext(ctx, sniHost, connectAddr, port, timeout)
+	}
 	caaCtx, caaCancel := context.WithTimeout(ctx, 2*time.Second)
 	res.CAA = checker.LookupCAA(caaCtx, sniHost)
 	caaCancel()

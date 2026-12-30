@@ -841,6 +841,19 @@ func (d *DB) UpdateDomainCheckDomain(id int64, checkDomain bool) error {
 	return err
 }
 
+// UpdateDomainCheckFlags updates both SSL and RDAP check toggles at once.
+func (d *DB) UpdateDomainCheckFlags(id int64, checkSSL, checkDomain bool) error {
+	sslVal, domVal := 0, 0
+	if checkSSL {
+		sslVal = 1
+	}
+	if checkDomain {
+		domVal = 1
+	}
+	_, err := d.db.Exec("UPDATE domains SET check_ssl = ?, check_domain = ?, updated_at = ? WHERE id = ?", sslVal, domVal, time.Now().UTC(), id)
+	return err
+}
+
 func (d *DB) ToggleDomainPin(id int64) (bool, error) {
 	var current int
 	err := d.db.QueryRow("SELECT is_pinned FROM domains WHERE id = ?", id).Scan(&current)

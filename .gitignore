@@ -29,3 +29,17 @@ config.yaml
 # 前端依赖与构建缓存
 /frontend/node_modules
 /frontend/dist
+
+# 本地规划与临时文档（不提交；.agents/ 与 AGENTS.md 保持纳入版本控制）
+/PLAN
+/PLAN.*
+/plan
+/plan.*
+/plans/
+/.plan/
+/.plans/
+*.plan.md
+/TODO
+/TODO.*
+/NOTES
+/NOTES.*

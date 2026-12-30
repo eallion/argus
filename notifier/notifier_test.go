@@ -764,3 +764,22 @@ func TestSendSMTP_UseHTMLNoFallsBackToPlain(t *testing.T) {
 		t.Errorf("plain body missing title/content: %q", string(raw))
 	}
 }
+
+func TestRenderNotificationHTML_TestMessageEmailLayout(t *testing.T) {
+	body := "监控面板: https://argus.example.com\n\n这是一条来自 Argus 的测试通知。\n发送时间: 2026-12-31 10:00:00\n如果您收到此消息，说明此告警渠道配置有效。"
+	html := renderNotificationHTML("[Argus 测试通知] 监控告警链路测试", body)
+	for _, want := range []string{
+		`<td class="status-cell" align="right" valign="middle" nowrap>`,
+		`<td class="brand-mark-cell" width="38" height="38" align="center" valign="middle"><span class="brand-mark" aria-hidden="true">◎</span></td>`,
+		`<td class="meta-cell" align="left" valign="top"><p class="meta-text"><strong>发送时间</strong> 2026-12-31 10:00:00</p></td><td class="meta-cell meta-cell-right" align="right" valign="top"><p class="meta-text">Argus 通知测试</p></td>`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("test HTML missing email-safe layout %q", want)
+		}
+	}
+	for _, unwanted := range []string{"display: flex", "justify-content", "status-pill::before", "badge::before"} {
+		if strings.Contains(html, unwanted) {
+			t.Errorf("test HTML still relies on fragile CSS %q", unwanted)
+		}
+	}
+}

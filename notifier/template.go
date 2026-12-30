@@ -335,7 +335,7 @@ func severityLabel(sev string) string {
 
 func issueHTML(issue templateIssue) string {
 	var b strings.Builder
-	b.WriteString(`<div class="issue"><span class="issue-dot"></span><span class="issue-detail">`)
+	b.WriteString(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="issue"><tr><td class="issue-dot-cell" width="15" align="left" valign="top"><span class="issue-dot"></span></td><td class="issue-detail" align="left" valign="top">`)
 	if issue.Label != "" {
 		b.WriteString(`<span class="issue-label">`)
 		b.WriteString(escapeHTML(issue.Label))
@@ -349,7 +349,7 @@ func issueHTML(issue templateIssue) string {
 	if issue.Detail != "" {
 		b.WriteString(escapeHTML(issue.Detail))
 	}
-	b.WriteString(`</span></div>`)
+	b.WriteString(`</td></tr></table>`)
 	return b.String()
 }
 
@@ -360,16 +360,16 @@ func alertCardHTML(target templateTarget) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, `<div class="alert-card %s">`, sev)
-	b.WriteString(`<div class="alert-head"><div class="alert-host-wrap">`)
+	b.WriteString(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="alert-head"><tr><td class="alert-host-wrap" align="left" valign="top">`)
 	fmt.Fprintf(&b, `<p class="alert-host">%s</p>`, escapeHTML(target.Host))
 	if target.Subtitle != "" {
 		fmt.Fprintf(&b, `<p class="alert-sub">%s</p>`, escapeHTML(target.Subtitle))
 	}
-	b.WriteString(`</div>`)
-	fmt.Fprintf(&b, `<span class="badge %s">%s</span>`, sev, severityLabel(sev))
-	b.WriteString(`</div><div class="issue-list">`)
+	b.WriteString(`</td>`)
+	fmt.Fprintf(&b, `<td class="alert-badge-cell" align="right" valign="top" nowrap><span class="badge %s"><span class="badge-dot" aria-hidden="true"></span>%s</span></td></tr></table>`, sev, severityLabel(sev))
+	b.WriteString(`<div class="issue-list">`)
 	if len(target.Issues) == 0 {
-		b.WriteString(`<div class="issue"><span class="issue-dot"></span><span class="issue-detail">检测到异常状态</span></div>`)
+		b.WriteString(issueHTML(templateIssue{Detail: "检测到异常状态"}))
 	}
 	for _, issue := range target.Issues {
 		b.WriteString(issueHTML(issue))
@@ -419,15 +419,32 @@ func renderPage(title, bodyHTML string) string {
 
 func headerHTML(statusClass, statusText, eyebrow, title, desc, statsHTML string) string {
 	var b strings.Builder
-	b.WriteString(`<header class="email-header"><div class="brand-row"><div class="brand"><span class="brand-mark" aria-hidden="true">◎</span><div><p class="brand-name">ARGUS</p><p class="brand-sub">SSL 证书与域名监控</p></div></div>`)
-	fmt.Fprintf(&b, `<span class="status-pill %s">%s</span>`, statusClass, escapeHTML(statusText))
-	b.WriteString(`</div>`)
+	b.WriteString(`<header class="email-header"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="brand-row"><tr><td class="brand-cell" align="left" valign="middle"><table role="presentation" cellpadding="0" cellspacing="0" border="0" class="brand"><tr><td class="brand-mark-cell" width="38" height="38" align="center" valign="middle"><span class="brand-mark" aria-hidden="true">◎</span></td><td class="brand-spacer" width="11">&nbsp;</td><td class="brand-text" align="left" valign="middle"><p class="brand-name">ARGUS</p><p class="brand-sub">SSL 证书与域名监控</p></td></tr></table></td>`)
+	fmt.Fprintf(&b, `<td class="status-cell" align="right" valign="middle" nowrap><span class="status-pill %s"><span class="status-dot" aria-hidden="true"></span>%s</span></td>`, statusClass, escapeHTML(statusText))
+	b.WriteString(`</tr></table>`)
 	fmt.Fprintf(&b, `<p class="header-eyebrow">%s</p>`, escapeHTML(eyebrow))
 	fmt.Fprintf(&b, `<h2 class="header-title">%s</h2>`, escapeHTML(title))
 	fmt.Fprintf(&b, `<p class="header-desc">%s</p>`, escapeHTML(desc))
 	b.WriteString(statsHTML)
 	b.WriteString(`</header>`)
 	return b.String()
+}
+
+func metaRowHTML(leftHTML, rightHTML string) string {
+	if leftHTML == "" && rightHTML == "" {
+		return ""
+	}
+	if leftHTML == "" {
+		leftHTML = `&nbsp;`
+	}
+	if rightHTML == "" {
+		rightHTML = `&nbsp;`
+	}
+	return `<div class="meta-wrap"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="meta-row"><tr><td class="meta-cell" align="left" valign="top">` + leftHTML + `</td><td class="meta-cell meta-cell-right" align="right" valign="top">` + rightHTML + `</td></tr></table></div>`
+}
+
+func statsHTML(total, critical, warning int) string {
+	return fmt.Sprintf(`<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" border="0" class="stats"><tr><td class="stat-cell" width="33.333%%" align="left" valign="top" style="padding:0 5px 0 0"><div class="stat"><span class="stat-label">异常目标</span><span class="stat-value">%d</span></div></td><td class="stat-cell" width="33.333%%" align="left" valign="top" style="padding:0 5px"><div class="stat"><span class="stat-label">严重</span><span class="stat-value critical">%d</span></div></td><td class="stat-cell" width="33.333%%" align="left" valign="top" style="padding:0 0 0 5px"><div class="stat"><span class="stat-label">警告</span><span class="stat-value warning">%d</span></div></td></tr></table>`, total, critical, warning)
 }
 
 func renderSummaryHTML(title, panelURL, body string) string {
@@ -450,20 +467,21 @@ func renderSummaryHTML(title, panelURL, body string) string {
 	if sentTime != "" {
 		eyebrow = "Alert Summary · " + sentTime
 	}
-	stats := fmt.Sprintf(`<div class="stats"><div class="stat"><span class="stat-label">异常目标</span><span class="stat-value">%d</span></div><div class="stat"><span class="stat-label">严重</span><span class="stat-value critical">%d</span></div><div class="stat"><span class="stat-label">警告</span><span class="stat-value warning">%d</span></div></div>`, total, critical, warning)
 	head := headerHTML(statusClass, "需要关注", eyebrow,
 		fmt.Sprintf("检测到 %d 项域名 / 证书异常", total),
-		"以下监控目标需要关注，请及时检查证书与域名状态。", stats)
+		"以下监控目标需要关注，请及时检查证书与域名状态。", statsHTML(total, critical, warning))
 
 	var b strings.Builder
 	b.WriteString(head)
-	b.WriteString(`<div class="email-body"><div class="meta-row">`)
-	fmt.Fprintf(&b, `<p class="meta-text"><strong>汇总时间</strong> %s</p>`, escapeHTML(summaryTime))
+	b.WriteString(`<div class="email-body">`)
+	leftMeta := fmt.Sprintf(`<p class="meta-text"><strong>汇总时间</strong> %s</p>`, escapeHTML(summaryTime))
+	rightMeta := ""
 	tzText := strings.TrimSpace(strings.Trim(tzName+" · "+tzOffset, " ·"))
 	if tzText != "" {
-		fmt.Fprintf(&b, `<p class="meta-text">%s</p>`, escapeHTML(tzText))
+		rightMeta = fmt.Sprintf(`<p class="meta-text">%s</p>`, escapeHTML(tzText))
 	}
-	b.WriteString(`</div><p class="section-label">异常目标明细</p>`)
+	b.WriteString(metaRowHTML(leftMeta, rightMeta))
+	b.WriteString(`<p class="section-label">异常目标明细</p>`)
 	for _, target := range targets {
 		b.WriteString(alertCardHTML(target))
 	}
@@ -498,12 +516,14 @@ func renderSingleHTML(title, panelURL, host string, issues []templateIssue) stri
 
 	var b strings.Builder
 	b.WriteString(head)
-	b.WriteString(`<div class="email-body"><div class="meta-row">`)
-	fmt.Fprintf(&b, `<p class="meta-text"><strong>目标</strong> %s</p>`, escapeHTML(host))
+	b.WriteString(`<div class="email-body">`)
+	leftMeta := fmt.Sprintf(`<p class="meta-text"><strong>目标</strong> %s</p>`, escapeHTML(host))
+	rightMeta := ""
 	if target.Subtitle != "" {
-		fmt.Fprintf(&b, `<p class="meta-text">%s</p>`, escapeHTML(target.Subtitle))
+		rightMeta = fmt.Sprintf(`<p class="meta-text">%s</p>`, escapeHTML(target.Subtitle))
 	}
-	b.WriteString(`</div><p class="section-label">异常详情</p>`)
+	b.WriteString(metaRowHTML(leftMeta, rightMeta))
+	b.WriteString(`<p class="section-label">异常详情</p>`)
 	target.Subtitle = "实时巡检发现异常"
 	b.WriteString(alertCardHTML(target))
 	b.WriteString(ctaHTML(panelURL, "查看该目标的完整巡检记录"))
@@ -522,11 +542,17 @@ func renderTestHTML(title, panelURL, body string) string {
 
 	var b strings.Builder
 	b.WriteString(head)
-	b.WriteString(`<div class="email-body"><div class="meta-row">`)
+	b.WriteString(`<div class="email-body">`)
+	leftMeta := ""
 	if sentTime != "" {
-		fmt.Fprintf(&b, `<p class="meta-text"><strong>发送时间</strong> %s</p>`, escapeHTML(sentTime))
+		leftMeta = fmt.Sprintf(`<p class="meta-text"><strong>发送时间</strong> %s</p>`, escapeHTML(sentTime))
 	}
-	b.WriteString(`<p class="meta-text">Argus 通知测试</p></div>`)
+	rightMeta := `<p class="meta-text">Argus 通知测试</p>`
+	if leftMeta == "" {
+		leftMeta = rightMeta
+		rightMeta = ""
+	}
+	b.WriteString(metaRowHTML(leftMeta, rightMeta))
 	b.WriteString(`<div class="test-note">`)
 	if len(notes) == 0 {
 		b.WriteString(`收到此消息说明当前通知渠道配置有效。`)
@@ -570,28 +596,36 @@ body { margin: 0; padding: 24px 12px 36px; background-color: #eef2f7; color: #0f
 .wrap { max-width: 680px; margin: 0 auto; }
 .email { width: 100%; overflow: hidden; border: 1px solid #dce4ee; border-radius: 18px; background: #ffffff; box-shadow: 0 18px 48px rgba(15, 23, 42, 0.12), 0 2px 8px rgba(15, 23, 42, 0.05); }
 .email-header { padding: 26px 30px 24px; background-color: #0b0f19; background-image: radial-gradient(circle at 90% 0%, rgba(99, 102, 241, 0.42), transparent 34%), radial-gradient(circle at 8% 100%, rgba(56, 189, 248, 0.18), transparent 36%), linear-gradient(135deg, #0b0f19 0%, #111827 64%, #131c33 100%); color: #ffffff; }
-.brand-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.brand { display: flex; align-items: center; gap: 11px; }
-.brand-mark { display: inline-flex; width: 38px; height: 38px; align-items: center; justify-content: center; border-radius: 11px; background-color: #6366f1; background-image: linear-gradient(135deg, #38bdf8 0%, #6366f1 52%, #a855f7 100%); color: #ffffff; font-size: 22px; font-weight: 700; line-height: 1; }
+.brand-row { width: 100%; border-collapse: collapse; }
+.brand-row td { padding: 0; }
+.brand { border-collapse: separate; border-spacing: 0; }
+.brand-mark-cell { padding: 0; vertical-align: middle; }
+.brand-mark { display: inline-block; width: 38px; height: 38px; border-radius: 11px; background-color: #6366f1; background-image: linear-gradient(135deg, #38bdf8 0%, #6366f1 52%, #a855f7 100%); color: #ffffff; font-size: 22px; font-weight: 700; line-height: 38px; text-align: center; vertical-align: middle; }
+.brand-spacer { padding: 0; font-size: 1px; line-height: 1px; }
+.brand-text { padding: 0; vertical-align: middle; }
 .brand-name { margin: 0; color: #ffffff; font-size: 14px; font-weight: 800; letter-spacing: 0.16em; }
 .brand-sub { margin: 1px 0 0; color: #94a3b8; font-size: 11px; }
-.status-pill { display: inline-flex; align-items: center; gap: 7px; flex: 0 0 auto; padding: 6px 10px; border: 1px solid rgba(248, 113, 113, 0.28); border-radius: 999px; background: rgba(127, 29, 29, 0.28); color: #fecaca; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; }
-.status-pill::before { content: ""; width: 6px; height: 6px; border-radius: 999px; background: #f87171; }
+.status-cell { padding: 0 0 0 12px; vertical-align: middle; }
+.status-pill { display: inline-block; padding: 6px 10px; border: 1px solid rgba(248, 113, 113, 0.28); border-radius: 999px; background: rgba(127, 29, 29, 0.28); color: #fecaca; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; line-height: 1.4; white-space: nowrap; }
+.status-dot { display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 999px; background: #f87171; vertical-align: middle; }
 .status-pill.warning { border-color: rgba(251, 146, 60, 0.3); background: rgba(124, 45, 18, 0.26); color: #fed7aa; }
-.status-pill.warning::before { background: #fb923c; }
+.status-pill.warning .status-dot { background: #fb923c; }
 .status-pill.info { border-color: rgba(125, 211, 252, 0.28); background: rgba(12, 74, 110, 0.28); color: #bae6fd; }
-.status-pill.info::before { background: #38bdf8; }
+.status-pill.info .status-dot { background: #38bdf8; }
 .header-eyebrow { margin: 24px 0 7px; color: #7dd3fc; font-size: 11px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase; }
 .header-title { margin: 0; max-width: 520px; color: #ffffff; font-size: 25px; line-height: 1.28; font-weight: 700; letter-spacing: -0.02em; }
 .header-desc { margin: 9px 0 0; max-width: 520px; color: #cbd5e1; font-size: 13px; line-height: 1.65; }
-.stats { display: flex; gap: 10px; margin-top: 22px; }
-.stat { flex: 1 1 0; min-width: 0; padding: 11px 13px; border: 1px solid rgba(148, 163, 184, 0.18); border-radius: 11px; background: rgba(255, 255, 255, 0.055); }
+.stats { width: 100%; margin-top: 22px; border-collapse: collapse; }
+.stat-cell { padding: 0; vertical-align: top; }
+.stat { padding: 11px 13px; border: 1px solid rgba(148, 163, 184, 0.18); border-radius: 11px; background: rgba(255, 255, 255, 0.055); }
 .stat-label { display: block; color: #94a3b8; font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
 .stat-value { display: block; margin-top: 3px; color: #ffffff; font-size: 20px; font-weight: 700; line-height: 1.2; }
 .stat-value.critical { color: #fca5a5; }
 .stat-value.warning { color: #fdba74; }
 .email-body { padding: 25px 30px 30px; background: #ffffff; }
-.meta-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 17px; flex-wrap: wrap; }
+.meta-wrap { margin: 0 0 17px; }
+.meta-row { width: 100%; border-collapse: collapse; }
+.meta-cell { padding: 0; vertical-align: top; }
 .meta-text { margin: 0; color: #64748b; font-size: 12px; line-height: 1.55; }
 .meta-text strong { color: #334155; font-weight: 600; }
 .section-label { margin: 0 0 10px; color: #334155; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; }
@@ -600,23 +634,26 @@ body { margin: 0; padding: 24px 12px 36px; background-color: #eef2f7; color: #0f
 .alert-card.critical { border-color: #fecaca; border-left-color: #dc2626; background: linear-gradient(90deg, #fffafa 0%, #ffffff 65%); }
 .alert-card.warning { border-color: #fed7aa; border-left-color: #ea580c; background: linear-gradient(90deg, #fffbf7 0%, #ffffff 65%); }
 .alert-card.info { border-color: #bae6fd; border-left-color: #0284c7; background: linear-gradient(90deg, #f0f9ff 0%, #ffffff 65%); }
-.alert-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 11px; }
-.alert-host-wrap { min-width: 0; }
+.alert-head { width: 100%; margin-bottom: 11px; border-collapse: collapse; }
+.alert-head td { padding: 0; }
+.alert-head td.alert-badge-cell { padding-left: 12px; }
 .alert-host { margin: 0; color: #0f172a; font-size: 15px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
 .alert-sub { margin: 3px 0 0; color: #94a3b8; font-size: 11px; }
-.badge { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; padding: 4px 9px; border: 1px solid transparent; border-radius: 999px; font-size: 11px; font-weight: 700; line-height: 1.4; }
-.badge::before { content: ""; width: 5px; height: 5px; border-radius: 999px; background: currentColor; }
+.badge { display: inline-block; padding: 4px 9px; border: 1px solid transparent; border-radius: 999px; font-size: 11px; font-weight: 700; line-height: 1.4; white-space: nowrap; }
+.badge-dot { display: inline-block; width: 5px; height: 5px; margin-right: 5px; border-radius: 999px; background: currentColor; vertical-align: middle; }
 .badge.critical { border-color: #fecaca; background: #fef2f2; color: #b91c1c; }
 .badge.warning { border-color: #fed7aa; background: #fff7ed; color: #c2410c; }
 .badge.info { border-color: #bae6fd; background: #f0f9ff; color: #0369a1; }
-.issue-list { display: flex; flex-direction: column; gap: 8px; }
-.issue { display: flex; align-items: flex-start; gap: 9px; color: #334155; font-size: 13px; line-height: 1.6; }
-.issue-dot { width: 6px; height: 6px; flex: 0 0 auto; margin-top: 6px; border-radius: 999px; background: #94a3b8; }
+.issue-list { width: 100%; }
+.issue { width: 100%; margin: 0 0 8px; border-collapse: collapse; color: #334155; font-size: 13px; line-height: 1.6; }
+.issue:last-child { margin-bottom: 0; }
+.issue-dot-cell { width: 15px; padding: 6px 0 0 0; vertical-align: top; }
+.issue-dot { display: inline-block; width: 6px; height: 6px; border-radius: 999px; background: #94a3b8; }
 .alert-card.critical .issue-dot { background: #ef4444; }
 .alert-card.warning .issue-dot { background: #f97316; }
 .alert-card.info .issue-dot { background: #0284c7; }
 .issue-label { display: inline-block; margin-right: 5px; padding: 1px 6px; border-radius: 5px; background: #f1f5f9; color: #475569; font-size: 11px; font-weight: 700; line-height: 1.55; vertical-align: baseline; white-space: nowrap; }
-.issue-detail { min-width: 0; overflow-wrap: anywhere; }
+.issue-detail { padding: 0; min-width: 0; overflow-wrap: anywhere; }
 .issue-detail strong { color: #0f172a; font-weight: 700; }
 .divider { height: 1px; margin: 23px 0 20px; background: #e2e8f0; border: 0; }
 .cta-wrap { text-align: center; padding: 2px 0 22px; }
@@ -635,10 +672,10 @@ body { margin: 0; padding: 24px 12px 36px; background-color: #eef2f7; color: #0f
   .email-footer { padding: 16px 20px 18px; }
   .header-title { font-size: 21px; }
   .brand-sub { display: none; }
-  .stats { gap: 7px; }
   .stat { padding: 10px 9px; }
   .stat-label { font-size: 9px; letter-spacing: 0.03em; }
   .stat-value { font-size: 17px; }
-  .alert-head { gap: 8px; }
+  .alert-head td.alert-badge-cell { padding-left: 8px; }
+  .status-cell { padding-left: 8px; }
 }
 `

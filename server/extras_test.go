@@ -123,6 +123,63 @@ func TestUpdateDomainManualPlatform(t *testing.T) {
 	}
 }
 
+func TestAddDomainBlacklist(t *testing.T) {
+	database, err := db.InitDB(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	defer database.Close()
+	dom, err := database.AddDomain("www.example.com", "443", true, false, false, "", false, false, "")
+	if err != nil {
+		t.Fatalf("AddDomain: %v", err)
+	}
+	if err := database.SaveDNSSyncConfig(&db.DNSSyncConfig{
+		Domain:    "example.com",
+		Blacklist: []string{"old.example.com"},
+	}); err != nil {
+		t.Fatalf("SaveDNSSyncConfig: %v", err)
+	}
+	s := &Server{db: database}
+	call := func(id int64) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/api/domains/"+strconv.FormatInt(id, 10)+"/blacklist", nil)
+		req.SetPathValue("id", strconv.FormatInt(id, 10))
+		rec := httptest.NewRecorder()
+		s.handleAddDomainBlacklist(rec, req)
+		return rec
+	}
+	rec := call(dom.ID)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"added":true`) {
+		t.Fatalf("expected added=true, got %s", rec.Body.String())
+	}
+	conf, err := database.GetDNSSyncConfigByDomain("example.com")
+	if err != nil || conf == nil {
+		t.Fatalf("GetDNSSyncConfigByDomain: %v", err)
+	}
+	if len(conf.Blacklist) != 2 || conf.Blacklist[1] != "www.example.com" {
+		t.Fatalf("unexpected blacklist: %v", conf.Blacklist)
+	}
+	rec = call(dom.ID)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"added":false`) {
+		t.Fatalf("repeat should not add duplicate: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	conf, _ = database.GetDNSSyncConfigByDomain("example.com")
+	if len(conf.Blacklist) != 2 {
+		t.Fatalf("duplicate blacklist entry: %v", conf.Blacklist)
+	}
+
+	orphan, err := database.AddDomain("orphan.test", "443", true, false, false, "", false, false, "")
+	if err != nil {
+		t.Fatalf("AddDomain orphan: %v", err)
+	}
+	rec = call(orphan.ID)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for missing sync config, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestUpdateDomainPlatformLockLifecycle(t *testing.T) {
 	database, err := db.InitDB(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {

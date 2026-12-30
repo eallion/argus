@@ -203,30 +203,6 @@ func (s *Service) extractTargetAlertMessages(updated *db.Domain, includeSSL bool
 			messages = append(messages, fmt.Sprintf("- SSL 证书指纹变更: %s → %s (原颁发者: %s)", oldFP, newFP, updated.SSLPrevIssuer))
 			addAlertFP(updated.SSLCertFingerprint)
 		}
-
-		if len(alertedFingerprints) > 0 {
-			var sharedHosts []string
-			seenHost := make(map[string]struct{})
-			for _, fp := range alertedFingerprints {
-				hosts, err := s.db.GetSharedCertHosts(fp, updated.ID)
-				if err != nil {
-					continue
-				}
-				for _, h := range hosts {
-					if _, ok := seenHost[h]; !ok {
-						seenHost[h] = struct{}{}
-						sharedHosts = append(sharedHosts, h)
-					}
-				}
-			}
-			if len(sharedHosts) > 0 {
-				summary := strings.Join(sharedHosts, ", ")
-				if len(sharedHosts) > 5 {
-					summary = fmt.Sprintf("%s 等共 %d 个关联域名", strings.Join(sharedHosts[:5], ", "), len(sharedHosts))
-				}
-				messages = append(messages, fmt.Sprintf("- 共用证书提醒: 当前证书同时用于 %s（同为泛域名或合并 SAN 证书，请一并排查）", summary))
-			}
-		}
 	}
 
 	if includeDomain && updated.CheckDomain {
@@ -547,7 +523,7 @@ func (s *Service) PendingAggregatedCount() int {
 	return s.db.CountPendingAlerts()
 }
 
-// FlushAggregated sends all persisted batch alerts, grouping by shared certificate fingerprint.
+// FlushAggregated sends all persisted batch alerts.
 func (s *Service) FlushAggregated() (int, error) {
 	items, err := s.db.ListPendingAlerts()
 	if err != nil {
@@ -611,43 +587,16 @@ func (s *Service) FlushAggregated() (int, error) {
 		return 0, nil
 	}
 
-	// Group alerts that share a certificate fingerprint.
-	groups := make(map[string]*notifier.AggregatedAlertItem)
-	groupHosts := make(map[string][]string)
-	order := make([]string, 0, len(items))
+	// Keep each target as an independent entry. Shared certificates must not
+	// produce extra shared-certificate notices or merged certificate groups.
+	aggItems := make([]notifier.AggregatedAlertItem, 0, len(items))
 	for _, item := range items {
-		key := "host:" + item.Host
-		if item.CertFingerprint != "" {
-			key = "cert:" + item.CertFingerprint
-		}
-		g, ok := groups[key]
-		if !ok {
-			label := item.Host
-			if item.CertFingerprint != "" {
-				label = fmt.Sprintf("共用证书目标 (%s)", item.Host)
-			}
-			g = &notifier.AggregatedAlertItem{Host: label, Severity: item.Severity, Timestamp: item.UpdatedAt}
-			groups[key] = g
-			order = append(order, key)
-		}
-		if item.CertFingerprint != "" {
-			groupHosts[key] = append(groupHosts[key], item.Host)
-		}
-		for _, msg := range item.Messages {
-			if item.CertFingerprint != "" {
-				g.Messages = append(g.Messages, fmt.Sprintf("- [%s] %s", item.Host, strings.TrimPrefix(msg, "- ")))
-			} else {
-				g.Messages = append(g.Messages, msg)
-			}
-		}
-	}
-	aggItems := make([]notifier.AggregatedAlertItem, 0, len(order))
-	for _, key := range order {
-		g := groups[key]
-		if hosts := groupHosts[key]; len(hosts) > 1 {
-			g.Host = fmt.Sprintf("共用证书 (%d 个域名: %s)", len(hosts), strings.Join(hosts, ", "))
-		}
-		aggItems = append(aggItems, *g)
+		aggItems = append(aggItems, notifier.AggregatedAlertItem{
+			Host:      item.Host,
+			Severity:  item.Severity,
+			Timestamp: item.UpdatedAt,
+			Messages:  item.Messages,
+		})
 	}
 
 	batchTimeStr := s.db.GetSetting("notification_batch_time", "")

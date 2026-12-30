@@ -341,7 +341,8 @@ export function ChannelsPanel({
               />
               <Input
                 label="发件人 (From)"
-                placeholder="alert@example.com"
+                placeholder="'Argus 告警' <alert@example.com>"
+                description="支持带名称格式：'名称' <邮箱>，也支持只填邮箱"
                 value={form.smtpFrom}
                 onChange={(e) => update({ smtpFrom: e.target.value })}
               />

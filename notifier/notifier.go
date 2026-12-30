@@ -379,6 +379,55 @@ func buildShoutrrrBodyAndParams(targetURL, title, message string) (string, types
 	}
 }
 
+// parseNamedEmail splits values like "'Argus' <alert@example.com>" or
+// "Argus <alert@example.com>" into display name and e-mail address.
+func parseNamedEmail(raw string) (name, address string) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", ""
+	}
+	if lt := strings.LastIndex(s, "<"); lt >= 0 {
+		if gtRel := strings.Index(s[lt:], ">"); gtRel > 0 {
+			address = strings.TrimSpace(s[lt+1 : lt+gtRel])
+			name = strings.TrimSpace(s[:lt])
+			name = strings.Trim(name, "'\"")
+			return strings.TrimSpace(name), address
+		}
+	}
+	return "", s
+}
+
+// normalizeSMTPURL supports legacy URLs where the full named sender
+// "'Name' <addr@example.com>" was stored in the from parameter. Shoutrrr reads
+// FromAddress from from/fromaddress and the sender display name from fromname.
+func normalizeSMTPURL(raw, title string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	q := u.Query()
+	key := "from"
+	rawFrom := q.Get("from")
+	if rawFrom == "" {
+		key = "fromaddress"
+		rawFrom = q.Get("fromaddress")
+	}
+	if rawFrom != "" {
+		name, address := parseNamedEmail(rawFrom)
+		if address != "" {
+			q.Set(key, address)
+		}
+		if q.Get("fromname") == "" && name != "" {
+			q.Set("fromname", name)
+		}
+	}
+	if q.Get("subject") == "" && title != "" {
+		q.Set("subject", title)
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
 // SendSingle sends a notification to a single endpoint URL.
 func (n *Notifier) SendSingle(rawURL, title, message string) error {
 	trimmed := strings.TrimSpace(rawURL)
@@ -406,17 +455,10 @@ func (n *Notifier) SendSingle(rawURL, title, message string) error {
 		return n.sendPushplusWebhook("https://"+strings.TrimPrefix(trimmed, "generic://"), title, message)
 	}
 
-	// 3. SMTP 邮件处理 (若未指定 subject 参数，动态追加通知标题作为邮件主题，避免邮件客户端显示无主题)
+	// 3. SMTP 邮件处理 (拆分带名称发件人；若未指定 subject 参数，动态追加通知标题作为邮件主题)
 	targetURL := trimmed
 	if strings.HasPrefix(trimmed, "smtp://") || strings.HasPrefix(trimmed, "smtps://") {
-		if u, err := url.Parse(trimmed); err == nil {
-			q := u.Query()
-			if q.Get("subject") == "" && title != "" {
-				q.Set("subject", title)
-				u.RawQuery = q.Encode()
-				targetURL = u.String()
-			}
-		}
+		targetURL = normalizeSMTPURL(trimmed, title)
 	}
 
 	// 4. 通用 Shoutrrr 发送 (显式传递 params.SetTitle 以确保 generic json/bark/ntfy/slack/discord 等携带标题)

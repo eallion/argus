@@ -3,6 +3,7 @@ package monitor
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -149,6 +150,35 @@ func TestRenewalPlatformHint(t *testing.T) {
 	for _, c := range cases {
 		if got := renewalPlatformHint(c.name); got != c.want {
 			t.Errorf("renewalPlatformHint(%q)=%q want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestSharedCertificateDoesNotAddReminder(t *testing.T) {
+	database, err := db.InitDB(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	defer database.Close()
+	domA, _ := database.AddDomain("a.example.com", "443", true, false, false, "", false, false, "")
+	domB, _ := database.AddDomain("b.example.com", "443", true, false, false, "", false, false, "")
+	exp := time.Now().UTC().Add(5 * 24 * time.Hour)
+	fp := "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	certJSON := `{"fingerprint":"` + fp + `","dns_names":["*.example.com"]}`
+	for _, id := range []int64{domA.ID, domB.ID} {
+		if err := database.UpdateDomainCheckResult(id, 5, &exp, "Let's Encrypt", "warning", "", "", fp, certJSON, 0, nil, "skipped", ""); err != nil {
+			t.Fatalf("seed result: %v", err)
+		}
+	}
+	updated, _ := database.GetDomainByID(domA.ID)
+	svc := NewService(database, "test", func(string) *notifier.Notifier { return nil }, nil)
+	_, messages := svc.extractTargetAlertMessages(updated, true, "即将到期", false, "")
+	if len(messages) == 0 {
+		t.Fatal("expected SSL alert message")
+	}
+	for _, msg := range messages {
+		if strings.Contains(msg, "共用证书") {
+			t.Fatalf("shared certificate must not add reminder: %q", msg)
 		}
 	}
 }

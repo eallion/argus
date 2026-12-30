@@ -7,7 +7,7 @@ import {
   Input,
   Select,
 } from "@cloudflare/kumo";
-import { Plus, Trash } from "@phosphor-icons/react";
+import { Plus, ShieldCheck, Trash } from "@phosphor-icons/react";
 import type { Domain, HostNodeForm } from "../types";
 import { domainsApi } from "../api";
 import { toast } from "../toast";
@@ -19,6 +19,7 @@ interface DomainModalProps {
   domain: Domain | null;
   onClose: () => void;
   onSaved: () => Promise<void> | void;
+  onReloadDNS?: () => Promise<void> | void;
   onDelete?: () => void | Promise<void>;
   onSwitchBatch: () => void;
   onSwitchApi: () => void;
@@ -29,6 +30,7 @@ export function DomainModal({
   domain,
   onClose,
   onSaved,
+  onReloadDNS,
   onDelete,
   onSwitchBatch,
   onSwitchApi,
@@ -49,6 +51,7 @@ export function DomainModal({
   const [nodeValue, setNodeValue] = useState("");
   const [nodeAlias, setNodeAlias] = useState("");
   const [saving, setSaving] = useState(false);
+  const [blacklisting, setBlacklisting] = useState(false);
   const valueRef = useRef<HTMLInputElement | null>(null);
   const aliasRef = useRef<HTMLInputElement | null>(null);
 
@@ -209,6 +212,20 @@ export function DomainModal({
   };
 
   const isApexHost = isApexDomain(host);
+
+  const handleAddToBlacklist = async () => {
+    if (!domain) return;
+    setBlacklisting(true);
+    try {
+      const res = await domainsApi.addBlacklist(domain.id);
+      toast(res.message || `已将 ${domain.host} 加入黑名单`, "success");
+      await onReloadDNS?.();
+    } catch {
+      // handled centrally
+    } finally {
+      setBlacklisting(false);
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -493,6 +510,19 @@ export function DomainModal({
                 onClick={() => void onDelete()}
               >
                 删除目标
+              </Button>
+            )}
+            {domain && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                icon={<ShieldCheck size={14} />}
+                loading={blacklisting}
+                onClick={() => void handleAddToBlacklist()}
+                title="将当前目标加入其主域名的 DNS 同步黑名单"
+              >
+                加入黑名单
               </Button>
             )}
             <Button

@@ -76,7 +76,12 @@ import { toast } from "../toast";
 import { themeLabel, type ThemeMode } from "../theme";
 
 type ViewMode = "groups" | "subdomains" | "all";
-type FilterName = "all" | "warning" | "healthy" | "auto_renewal";
+type FilterName =
+  | "all"
+  | "warning"
+  | "healthy"
+  | "auto_renewal"
+  | "non_auto_renewal";
 
 interface DomainGroup {
   apex: string;
@@ -1053,6 +1058,10 @@ export function Dashboard(props: DashboardProps) {
     () => domains.filter((d) => d.renewal_mode === "auto").length,
     [domains],
   );
+  const nonAutoRenewalCount = useMemo(
+    () => domains.filter((d) => d.renewal_mode !== "auto").length,
+    [domains],
+  );
 
   const groups = useMemo(
     () =>
@@ -1139,6 +1148,9 @@ export function Dashboard(props: DashboardProps) {
       if (activeFilter === "auto_renewal") {
         return g.targets.some((t) => t.renewal_mode === "auto");
       }
+      if (activeFilter === "non_auto_renewal") {
+        return g.targets.some((t) => t.renewal_mode !== "auto");
+      }
       if (groupFilters.apexBadges && groupFilters.apexBadges.size > 0) {
         const tokens = groupApexBadgeLabels(g, dnsSyncConfigs);
         if (!tokens.some((t) => groupFilters.apexBadges!.has(t))) return false;
@@ -1171,6 +1183,9 @@ export function Dashboard(props: DashboardProps) {
       if (activeFilter === "healthy") return isTargetHealthy(d, maxDays);
       if (activeFilter === "auto_renewal") {
         return d.renewal_mode === "auto";
+      }
+      if (activeFilter === "non_auto_renewal") {
+        return d.renewal_mode !== "auto";
       }
       if (domainFilters.hostBadges && domainFilters.hostBadges.size > 0) {
         const tokens = hostBadgeLabels(d);
@@ -1281,13 +1296,34 @@ export function Dashboard(props: DashboardProps) {
       setCurrentApex("");
     } else {
       setActiveFilter(name || "all");
-      if (name === "warning" || name === "auto_renewal") {
+      if (
+        name === "warning" ||
+        name === "auto_renewal" ||
+        name === "non_auto_renewal"
+      ) {
         setViewMode("all");
         setCurrentApex("");
       } else if (name === "all" && viewMode === "all") {
         setViewMode("groups");
         setCurrentApex("");
       }
+    }
+    setPage(1);
+  };
+
+  const cycleAutoRenewalFilter = () => {
+    if (activeFilter === "auto_renewal") {
+      setActiveFilter("non_auto_renewal");
+      setViewMode("all");
+      setCurrentApex("");
+    } else if (activeFilter === "non_auto_renewal") {
+      setActiveFilter("all");
+      setViewMode("groups");
+      setCurrentApex("");
+    } else {
+      setActiveFilter("auto_renewal");
+      setViewMode("all");
+      setCurrentApex("");
     }
     setPage(1);
   };
@@ -1553,6 +1589,29 @@ export function Dashboard(props: DashboardProps) {
         <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <button
             type="button"
+            onClick={resetToHome}
+            title="点击跳转到主域名列表"
+            className={`flex items-center gap-3 rounded-xl border bg-kumo-base p-4 text-left transition-colors hover:bg-kumo-tint ${
+              viewMode === "groups" && activeFilter === "all" && !searchQuery
+                ? "border-kumo-brand ring-1 ring-kumo-brand"
+                : "border-kumo-line"
+            }`}
+          >
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-kumo-brand/10 text-kumo-brand">
+              <LinkSimple size={21} />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-sm text-kumo-subtle">
+                监控域名总数
+              </span>
+              <span className="mt-0.5 block text-2xl font-semibold tabular-nums text-kumo-strong">
+                {groups.length}
+              </span>
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => changeFilter("all")}
             title="点击筛选：显示全部监控目标"
             className={`flex items-center gap-3 rounded-xl border bg-kumo-base p-4 text-left transition-colors hover:bg-kumo-tint ${
@@ -1622,10 +1681,11 @@ export function Dashboard(props: DashboardProps) {
 
           <button
             type="button"
-            onClick={() => changeFilter("auto_renewal")}
-            title="点击筛选：已由平台 API 确认自动续期的目标"
+            onClick={cycleAutoRenewalFilter}
+            title="点击筛选：已由平台 API 确认自动续期的目标；再次点击反选非自动续期目标"
             className={`flex items-center gap-3 rounded-xl border bg-kumo-base p-4 text-left transition-colors hover:bg-kumo-tint ${
-              activeFilter === "auto_renewal"
+              activeFilter === "auto_renewal" ||
+              activeFilter === "non_auto_renewal"
                 ? "border-kumo-brand ring-1 ring-kumo-brand"
                 : "border-kumo-line"
             }`}
@@ -1636,30 +1696,17 @@ export function Dashboard(props: DashboardProps) {
             <span className="min-w-0">
               <span className="block text-sm text-kumo-subtle">
                 托管平台自动续期
+                {activeFilter === "non_auto_renewal" ? " · 已反选" : ""}
               </span>
               <span className="mt-0.5 block text-2xl font-semibold tabular-nums text-kumo-brand">
-                {autoRenewalCount}
+                {activeFilter === "non_auto_renewal"
+                  ? nonAutoRenewalCount
+                  : autoRenewalCount}
               </span>
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onOpenSettings("policy")}
-            title="点击打开告警策略设置"
-            className="flex items-center gap-3 rounded-xl border border-kumo-line bg-kumo-base p-4 text-left transition-colors hover:bg-kumo-tint"
-          >
-            <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-kumo-brand/10 text-kumo-brand">
-              <ArrowsClockwise size={21} />
-            </span>
-            <span className="min-w-0">
-              <span className="block text-sm text-kumo-subtle">
-                告警阶梯策略
-              </span>
-              <span className="mt-0.5 block text-sm font-semibold leading-snug text-kumo-strong">
-                阶梯:{" "}
-                {settings?.alert_thresholds || "30, 15, 10, 7, 5, 3, 1"} 天 (
-                {settings?.alert_rule_mode === "daily" ? "每日" : "阶梯"})
+              <span className="block text-[11px] text-kumo-subtle">
+                {activeFilter === "non_auto_renewal"
+                  ? `非自动续期 · 自动续期 ${autoRenewalCount}`
+                  : `点击反选非自动续期 (${nonAutoRenewalCount})`}
               </span>
             </span>
           </button>
@@ -1741,6 +1788,10 @@ export function Dashboard(props: DashboardProps) {
               { value: "warning", label: `告警 (${warningCount})` },
               { value: "healthy", label: `正常 (${healthyCount})` },
               { value: "auto_renewal", label: `自动续期 (${autoRenewalCount})` },
+              {
+                value: "non_auto_renewal",
+                label: `非自动续期 (${nonAutoRenewalCount})`,
+              },
             ]}
             aria-label="状态筛选"
           />

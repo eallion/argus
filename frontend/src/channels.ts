@@ -232,6 +232,31 @@ export interface BuildChannelResult {
   error?: string;
 }
 
+export function splitSmtpFrom(raw: string): { name: string; address: string } {
+  const value = raw.trim();
+  if (!value) return { name: "", address: "" };
+  const match = value.match(/^(.*?)\s*<\s*([^<>\s]+)\s*>$/);
+  if (match) {
+    let name = (match[1] || "").trim();
+    if (
+      (name.startsWith("'") && name.endsWith("'")) ||
+      (name.startsWith('"') && name.endsWith('"'))
+    ) {
+      name = name.slice(1, -1).trim();
+    }
+    return { name, address: (match[2] || "").trim() };
+  }
+  return { name: "", address: value };
+}
+
+export function formatSmtpFrom(name: string, address: string): string {
+  const n = name.trim();
+  const a = address.trim();
+  if (!a) return n;
+  if (!n) return a;
+  return `'${n}' <${a}>`;
+}
+
 export function buildChannelUrl(form: ChannelFormState): BuildChannelResult {
   let url = "";
   const t = form.type;
@@ -313,10 +338,11 @@ export function buildChannelUrl(form: ChannelFormState): BuildChannelResult {
     }
     const encUser = encodeURIComponent(user);
     const encPass = encodeURIComponent(pass);
-    const encFrom = encodeURIComponent(from);
+    const { name: fromName, address: fromAddress } = splitSmtpFrom(from);
     const encTo = encodeURIComponent(to);
     const qParts: string[] = [];
-    if (from) qParts.push(`from=${encFrom}`);
+    if (fromAddress) qParts.push(`from=${encodeURIComponent(fromAddress)}`);
+    if (fromName) qParts.push(`fromname=${encodeURIComponent(fromName)}`);
     if (to) qParts.push(`to=${encTo}`);
     if (subject) qParts.push(`subject=${encodeURIComponent(subject)}`);
     const qStr = qParts.length > 0 ? `?${qParts.join("&")}` : "";
@@ -426,8 +452,16 @@ export function parseChannelToForm(rawUrl: string): {
       form.smtpPort = u.port || "587";
       form.smtpUser = decodeURIComponent(u.username || "");
       form.smtpPass = decodeURIComponent(u.password || "");
-      form.smtpFrom = decodeURIComponent(
+      const rawFrom = decodeURIComponent(
         u.searchParams.get("from") || u.searchParams.get("fromAddress") || "",
+      );
+      const rawFromName = decodeURIComponent(
+        u.searchParams.get("fromname") || "",
+      );
+      const parsedFrom = splitSmtpFrom(rawFrom);
+      form.smtpFrom = formatSmtpFrom(
+        rawFromName || parsedFrom.name,
+        parsedFrom.address || rawFrom,
       );
       form.smtpTo = decodeURIComponent(
         u.searchParams.get("to") || u.searchParams.get("toAddresses") || "",

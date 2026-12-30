@@ -164,6 +164,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/domains/{id}", s.authMiddleware(s.handleDeleteDomain))
 	s.mux.HandleFunc("POST /api/domains/{id}/pin", s.authMiddleware(s.handleTogglePinDomain))
 	s.mux.HandleFunc("POST /api/domains/{id}/check", s.authMiddleware(s.handleCheckDomain))
+	s.mux.HandleFunc("POST /api/domains/{id}/blacklist", s.authMiddleware(s.handleAddDomainBlacklist))
 	s.mux.HandleFunc("POST /api/check-all", s.authMiddleware(s.handleCheckAll))
 
 	// Settings, Testing & Backup
@@ -1202,6 +1203,63 @@ func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
 	}(dom)
 
 	jsonResponse(w, http.StatusOK, dom)
+}
+
+func (s *Server) handleAddDomainBlacklist(w http.ResponseWriter, r *http.Request) {
+	idStr := r.PathValue("id")
+	id, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil || id <= 0 {
+		jsonError(w, http.StatusBadRequest, "无效的目标 ID")
+		return
+	}
+	dom, err := s.db.GetDomainByID(id)
+	if err != nil {
+		jsonError(w, http.StatusNotFound, "目标域名不存在")
+		return
+	}
+	host := strings.TrimRight(strings.ToLower(strings.TrimSpace(dom.Host)), ".")
+	if host == "" {
+		jsonError(w, http.StatusBadRequest, "目标域名为空，无法加入黑名单")
+		return
+	}
+	apex := strings.TrimRight(strings.ToLower(strings.TrimSpace(checker.GetApexDomain(host))), ".")
+	if apex == "" {
+		apex = host
+	}
+	conf, err := s.db.GetDNSSyncConfigByDomain(apex)
+	if err != nil || conf == nil {
+		jsonError(w, http.StatusBadRequest, "该主域名尚未配置 DNS 同步规则，请先在设置中为 "+apex+" 添加同步规则后再加入黑名单")
+		return
+	}
+	added := false
+	exists := false
+	for _, rule := range conf.Blacklist {
+		if strings.EqualFold(strings.TrimSpace(rule), host) {
+			exists = true
+			break
+		}
+	}
+	if !exists {
+		conf.Blacklist = append(conf.Blacklist, host)
+		if err := s.db.SaveDNSSyncConfig(conf); err != nil {
+			jsonError(w, http.StatusInternalServerError, "保存黑名单失败: "+err.Error())
+			return
+		}
+		added = true
+		s.configChanged()
+	}
+	msg := "已将 " + host + " 加入 " + apex + " 的 DNS 同步黑名单"
+	if !added {
+		msg = host + " 已在 " + apex + " 的 DNS 同步黑名单中"
+	}
+	jsonResponse(w, http.StatusOK, map[string]interface{}{
+		"success":   true,
+		"added":     added,
+		"host":      host,
+		"domain":    apex,
+		"blacklist": conf.Blacklist,
+		"message":   msg,
+	})
 }
 
 func (s *Server) handleTogglePinDomain(w http.ResponseWriter, r *http.Request) {

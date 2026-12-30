@@ -38,6 +38,9 @@ func TestMatchBrandSuffix(t *testing.T) {
 	if got := matchSuffix("cdn.example.com.eo.dnse0.com", cnameBrands); got != "腾讯云 EdgeOne" {
 		t.Fatalf("edgeone cname brand = %q", got)
 	}
+	if got := matchSuffix("www.eallion.cn.pages.dnsoe4.com", cnameBrands); got != "腾讯云 EdgeOne" {
+		t.Fatalf("edgeone pages cname brand = %q", got)
+	}
 	if got := matchSuffix("example.com.ns.cloudflare.com", nsBrands); got != "Cloudflare" {
 		t.Fatalf("cloudflare ns brand = %q", got)
 	}

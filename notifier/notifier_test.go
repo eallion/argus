@@ -291,3 +291,51 @@ func TestSend_PrependsPanelURLHeaderToAllChannels(t *testing.T) {
 		}
 	}
 }
+
+func TestParseNamedEmail(t *testing.T) {
+	cases := []struct {
+		raw     string
+		name    string
+		address string
+	}{
+		{"'Argus 告警' <alert@example.com>", "Argus 告警", "alert@example.com"},
+		{"Argus <alert@example.com>", "Argus", "alert@example.com"},
+		{"\"Argus Alerts\" <alert@example.com>", "Argus Alerts", "alert@example.com"},
+		{"alert@example.com", "", "alert@example.com"},
+		{"", "", ""},
+	}
+	for _, c := range cases {
+		name, addr := parseNamedEmail(c.raw)
+		if name != c.name || addr != c.address {
+			t.Errorf("parseNamedEmail(%q)=(%q,%q) want (%q,%q)", c.raw, name, addr, c.name, c.address)
+		}
+	}
+}
+
+func TestNormalizeSMTPURLNamedFrom(t *testing.T) {
+	raw := "smtp://user:pass@smtp.example.com:587/?from=%27Argus%20%E5%91%8A%E8%AD%A6%27%20%3Calert%40example.com%3E&to=admin%40example.com"
+	got := normalizeSMTPURL(raw, "测试标题")
+	u, err := url.Parse(got)
+	if err != nil {
+		t.Fatalf("parse normalized url: %v", err)
+	}
+	q := u.Query()
+	if q.Get("from") != "alert@example.com" {
+		t.Errorf("from = %q, want alert@example.com", q.Get("from"))
+	}
+	if q.Get("fromname") != "Argus 告警" {
+		t.Errorf("fromname = %q, want Argus 告警", q.Get("fromname"))
+	}
+	if q.Get("subject") != "测试标题" {
+		t.Errorf("subject = %q, want 测试标题", q.Get("subject"))
+	}
+
+	// Existing fromname and explicit subject must be preserved.
+	raw2 := "smtp://smtp.example.com:587/?fromname=Existing&from=%27Other%27%20%3Cother%40example.com%3E&subject=Fixed"
+	got2 := normalizeSMTPURL(raw2, "IgnoredTitle")
+	u2, _ := url.Parse(got2)
+	q2 := u2.Query()
+	if q2.Get("from") != "other@example.com" || q2.Get("fromname") != "Existing" || q2.Get("subject") != "Fixed" {
+		t.Errorf("unexpected normalized query: %v", q2)
+	}
+}

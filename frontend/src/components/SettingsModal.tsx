@@ -496,8 +496,9 @@ export function SettingsModal(props: SettingsModalProps) {
       >
         <div className="sticky top-0 z-10 border-b border-kumo-hairline bg-kumo-base px-5 py-3">
           <Tabs
+            className="argus-tabs-h9"
             variant="segmented"
-            size="sm"
+            size="base"
             value={tab}
             onValueChange={(v) => {
               const next = v as SettingsTab;
@@ -536,28 +537,6 @@ export function SettingsModal(props: SettingsModalProps) {
                     light: "浅色模式 (Light Mode)",
                   }}
                 />
-              </SectionCard>
-
-              <SectionCard
-                title="备案信息"
-                description="配置站点的 ICP 备案与公安公网安备号，将在未登录状态（登录页与初始化页）的底部显示。"
-              >
-                <FormGrid>
-                  <Input
-                    label="ICP 备案号"
-                    placeholder="例如: 浙ICP备2023000000号-1"
-                    description="未登录访问时自动链接至工信部备案系统 (beian.miit.gov.cn)"
-                    value={icp}
-                    onChange={(e) => setIcp(e.target.value)}
-                  />
-                  <Input
-                    label="MPS 公网安备号"
-                    placeholder="例如: 浙公网安备 33010602000000号"
-                    description="未登录访问时自动链接至全国公安机关互联网站安全管理服务平台"
-                    value={mps}
-                    onChange={(e) => setMps(e.target.value)}
-                  />
-                </FormGrid>
               </SectionCard>
 
               <SectionCard
@@ -728,6 +707,28 @@ export function SettingsModal(props: SettingsModalProps) {
                     />
                   </FormGrid>
                 )}
+              </SectionCard>
+
+              <SectionCard
+                title="备案信息"
+                description="配置站点的 ICP 备案与公安公网安备号，将在未登录状态（登录页与初始化页）的底部显示。"
+              >
+                <FormGrid>
+                  <Input
+                    label="ICP 备案号"
+                    placeholder="例如: 浙ICP备2023000000号-1"
+                    description="未登录访问时自动链接至工信部备案系统 (beian.miit.gov.cn)"
+                    value={icp}
+                    onChange={(e) => setIcp(e.target.value)}
+                  />
+                  <Input
+                    label="MPS 公网安备号"
+                    placeholder="例如: 浙公网安备 33010602000000号"
+                    description="未登录访问时自动链接至全国公安机关互联网站安全管理服务平台"
+                    value={mps}
+                    onChange={(e) => setMps(e.target.value)}
+                  />
+                </FormGrid>
               </SectionCard>
             </>
           )}

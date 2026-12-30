@@ -217,6 +217,15 @@ export const domainsApi = {
     api<import("./types").Domain>(`/api/domains/${id}/check`, {
       method: "POST",
     }),
+  addBlacklist: (id: number) =>
+    api<{
+      success: boolean;
+      added: boolean;
+      host: string;
+      domain: string;
+      blacklist: string[];
+      message?: string;
+    }>(`/api/domains/${id}/blacklist`, { method: "POST" }),
   checkAll: () => api("/api/check-all", { method: "POST" }),
   parseFile: (file: File) => {
     const form = new FormData();

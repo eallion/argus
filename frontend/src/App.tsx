@@ -539,6 +539,7 @@ export default function App() {
           setEditingDomain(null);
         }}
         onSaved={() => refreshDomains(false)}
+        onReloadDNS={refreshDNS}
         onDelete={
           editingDomain
             ? async () => {
